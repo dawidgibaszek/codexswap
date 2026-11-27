@@ -22,6 +22,7 @@ export type ChatApproval = {
 };
 export type Chat = {
   id: string; thread: string; revision: number; account: string; project: string; title?: string; model: string;
+  models: { id: string; label: string }[] | null;
   running: boolean; stopping: boolean; interruptible: boolean; disconnected: boolean; more: boolean;
   notice: 'disconnected' | 'failed' | 'interrupted' | 'unsupported' | null;
   messages: ChatMessage[]; approvals: ChatApproval[];

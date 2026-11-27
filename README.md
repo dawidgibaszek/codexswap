@@ -2,7 +2,7 @@
   <img src="resources/icon.png" width="88" alt="CodexSwap icon">
   <h1>CodexSwap</h1>
   <p>A Windows desktop app for switching between Codex profiles, checking usage, and picking up local sessions.</p>
-  <p><strong><a href="https://github.com/dawidgibaszek/codexswap/releases/download/v0.1.22/CodexSwap-Setup-0.1.22-win-x64.exe">Download for Windows x64</a></strong> · <a href="INSTALLATION.md">Instalacja po polsku</a> · <a href="USER_GUIDE.md">Podręcznik</a></p>
+  <p><strong><a href="https://github.com/dawidgibaszek/codexswap/releases/download/v0.1.23/CodexSwap-Setup-0.1.23-win-x64.exe">Download for Windows x64</a></strong> · <a href="INSTALLATION.md">Instalacja po polsku</a> · <a href="USER_GUIDE.md">Podręcznik</a></p>
 </div>
 
 ![CodexSwap overview with fictional profiles and usage meters](artifacts/screenshots/public/overview.png)
@@ -16,7 +16,7 @@ CodexSwap installs as **Codex Manager**. It keeps each managed profile’s Codex
 | Switch profiles | Open Codex CLI or your regular local VS Code with a saved account. Close existing VS Code windows before launching it on a different profile. |
 | Check usage | See the latest usage readings, reset times, and notifications for your managed accounts. |
 | Update the app | Use the small button beside the local workspace status to check for updates and install a newer version when available. |
-| Built-in Codex chat | Start or resume a session and keep several accounts open in separate tabs. Stream Markdown replies, stop a turn, and respond to command and file-change approvals. |
+| Built-in Codex chat | Choose an account when you start or resume a conversation and select a model in each tab. Stream Markdown replies, stop a turn, and respond to command and file-change approvals. |
 | Shared history | Browse sessions across profiles and open the latest linked conversation in CodexSwap, Codex CLI, VS Code, or Codex Desktop. A different history store receives a saved copy of the text messages. |
 | Open Codex Desktop | Use the shared Codex sign-in on Windows. When separate authorization is needed, you choose whether to open it in your browser. |
 | Manage skills | Browse skills in a local repository and import one or all into standard Codex or a managed profile. Existing skills are updated when the imported skill declares a higher numeric version in SKILL.md. You can also import from a public GitHub link. |

@@ -62,7 +62,8 @@ function ChatPane({ chat, draft, setDraft, t, send, update }: {
   const [atBottom, setAtBottom] = useState(true);
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(false);
-  const ready = !chat.disconnected && !chat.running && !sending;
+  const [changingModel, setChangingModel] = useState(false);
+  const ready = !chat.disconnected && !chat.running && !sending && !changingModel;
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -97,13 +98,35 @@ function ChatPane({ chat, draft, setDraft, t, send, update }: {
       }
     } finally { setSending(false); }
   }
+  async function changeModel(value?: string) {
+    setChangingModel(true);
+    try {
+      const result = await send(value ? 'chatSelectModel' : 'chatModels', { id: chat.id, value }) as Chat | false;
+      if (result) update(result);
+    } finally { setChangingModel(false); }
+  }
   return <div className="panel chat-panel">
     <div className="chat-heading">
       <span className="chat-heading-icon"><MessageSquare size={19}/></span>
       <div className="truncate"><h2>{caption(chat)}</h2>
         <div className="chat-meta" title={chat.project}><Folder size={13}/><span>{chat.project}</span></div>
       </div>
-      <span className="chat-account">{chat.account}{chat.model && <small>{chat.model}</small>}</span>
+      <div className="chat-settings">
+        <span className="chat-account" title={chat.account}>{chat.account}</span>
+        <div className="chat-model">
+          <label>{t('Model', 'Model')}
+            <select value={chat.model} disabled={!ready || !chat.models?.length}
+              onChange={(event) => void changeModel(event.target.value)}>
+              {(!chat.model || !chat.models?.some(({ id }) => id === chat.model)) &&
+                <option value={chat.model} disabled>{chat.model || t('Default', 'Domyślny')}</option>}
+              {chat.models?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </label>
+          {chat.models === null && !chat.disconnected && <button className="text-btn" disabled={!ready} onClick={() => void changeModel()}>
+            {t('Reload models', 'Wczytaj modele')}
+          </button>}
+        </div>
+      </div>
     </div>
     <div className="chat-scroll" ref={scroller} aria-label={t('Conversation', 'Rozmowa')} tabIndex={0}
       onScroll={(event) => {

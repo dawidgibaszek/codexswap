@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { identifier } from './platform.mjs';
+import { identifier, safeString } from './platform.mjs';
 
 const approvals = {
   'item/commandExecution/requestApproval': 'command',
@@ -31,6 +31,8 @@ export class Chat {
   cursor = null;
   revision = 0;
   loadingHistory = false;
+  models = null;
+  modelOverride = null;
   running = false;
   sending = false;
   stopping = false;
@@ -66,15 +68,57 @@ export class Chat {
     const resumed = !!this.thread;
     this.thread = thread.id;
     this.title = text(thread.name, 200) || this.title;
-    this.model = text(result.model, 100);
+    this.defaultModel = safeString(result.model, 120) ? result.model : '';
+    this.modelProvider = safeString(result.modelProvider, 120) ? result.modelProvider : null;
     if (resumed) await this.loadHistory();
+    await this.loadModels().catch(() => {});
+    return this.snapshot();
+  }
+
+  async loadModels() {
+    if (this.closing || this.disconnected) throw new Error('CODEX_UNAVAILABLE');
+    const models = new Map();
+    const cursors = new Set();
+    let cursor;
+    do {
+      const page = await this.server.request('model/list', {
+        includeHidden: false, limit: 100, modelProvider: this.modelProvider, ...(cursor ? { cursor } : {}),
+      }, 5000);
+      if (!Array.isArray(page?.data)) throw new Error('CODEX_REQUEST_FAILED');
+      for (const item of page.data) {
+        if (item?.hidden || !item?.model || !safeString(item.model, 120)) continue;
+        models.set(item.model, { id: item.model, label: safeString(item.displayName, 120) && item.displayName ? item.displayName : item.model });
+      }
+      cursor = page.nextCursor;
+      if (cursor && (!safeString(cursor, 8192) || cursors.has(cursor) || cursors.size === 9)) {
+        throw new Error('CODEX_REQUEST_FAILED');
+      }
+      if (cursor) cursors.add(cursor);
+    } while (cursor);
+    if (this.defaultModel && !models.has(this.defaultModel)) {
+      models.set(this.defaultModel, { id: this.defaultModel, label: this.defaultModel });
+    }
+    this.models = [...models.values()];
+    this.update();
+    return this.snapshot();
+  }
+
+  selectModel(model) {
+    if (this.closing || this.disconnected) throw new Error('CODEX_UNAVAILABLE');
+    if (this.running || this.sending) throw new Error('BUSY');
+    if (!this.models?.some(({ id }) => id === model)) throw new Error('INVALID_INPUT');
+    if (model !== (this.modelOverride ?? this.defaultModel)) {
+      this.modelOverride = model;
+      this.update();
+    }
     return this.snapshot();
   }
 
   snapshot() {
     return {
       id: this.id, thread: this.thread, revision: this.revision, account: this.account, project: this.project,
-      title: this.title, model: this.model, running: this.running, stopping: this.stopping, interruptible: !!this.turnId,
+      title: this.title, model: this.modelOverride ?? this.defaultModel, models: this.models,
+      running: this.running, stopping: this.stopping, interruptible: !!this.turnId,
       disconnected: this.disconnected, more: !!this.cursor, notice: this.notice,
       messages: [...this.messages.values()], approvals: [...this.pendingApprovals.values()].map(({ view }) => view),
     };
@@ -125,6 +169,7 @@ export class Chat {
       await this.verify();
       const result = await this.server.request('turn/start', {
         threadId: this.thread, input: [{ type: 'text', text: input, text_elements: [] }],
+        ...(this.modelOverride ? { model: this.modelOverride } : {}),
       }, 30000);
       if (this.running && !this.turnId) {
         this.turnId = result?.turn?.id;

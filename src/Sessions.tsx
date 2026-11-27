@@ -158,8 +158,8 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
           {date.format(item.updatedAt)}
         </time> · {relative(item.updatedAt, language)}</small></span>
       <div className="session-actions">
-      {onChat && source !== 'desktop' && <button className="btn chat-row-action"
-        disabled={busy || owner?.auth !== 'signedIn' || !!owner?.running || item.status === 'active'}
+      {onChat && <button className="btn chat-row-action"
+        disabled={busy || (source !== 'desktop' && owner?.auth !== 'signedIn') || !!owner?.running || item.status === 'active'}
         onClick={() => onChat(item.id, source)}><MessageSquare size={15}/>{t('Open in chat', 'Otwórz w czacie')}</button>}
       {!onResume && <>
         <button className="btn" disabled={busy} onClick={() => void send('folder', { id: source, thread: item.id })}><Folder size={15}/>{t('Folder', 'Katalog')}</button>

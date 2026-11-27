@@ -88,7 +88,7 @@ test('unsigned profile offers to copy its sign-in link next to sign in', async (
   await expect(page.getByText('Skopiowano kod urządzenia.', { exact: true })).toBeVisible();
 });
 
-test('sessions open separate chat tabs and keep drafts with their account', async ({ page }, testInfo) => {
+test('sessions choose accounts and models while keeping drafts with their tabs', async ({ page }, testInfo) => {
   await page.addInitScript((snapshot) => {
     const rows = snapshot.profiles.map((profile, index) => ({
       id: 'thread-' + index, name: 'Project ' + (index + 1), cwd: 'C:/Projects/project-' + index,
@@ -104,25 +104,33 @@ test('sessions open separate chat tabs and keep drafts with their account', asyn
         if (action === 'snapshot') return { value: snapshot };
         if (action === 'chatList') return { value: [] };
         if (action === 'sessions') return { value: { items: rows, more: false } };
-        if (action === 'chatOpen') {
+        if (action === 'chatOpen' || (action === 'shareSession' && data?.key === 'chat')) {
           const row = rows.find(({ id }) => id === data?.thread)!;
-          const account = snapshot.profiles.find(({ id }) => id === data?.id)!.name;
-          const tab = { id: row.id, thread: row.id, revision: 0, account, project: row.cwd, title: row.name, model: 'fixture',
+          const target = action === 'shareSession' ? data?.target : data?.id;
+          const account = snapshot.profiles.find(({ id }) => id === target)!.name;
+          const tab = { id: row.id + '-' + target, thread: row.id, revision: 0, account, project: row.cwd, title: row.name, model: 'fixture',
+            models: [{ id: 'fixture', label: 'Fixture' }, { id: 'alternate', label: 'Alternate' }],
             running: false, stopping: false, interruptible: false, disconnected: false, more: false, notice: null,
             approvals: [], messages: [{ id: 'history', role: 'assistant' as const, text: 'Saved **context**' }] };
           tabs.set(tab.id, tab);
           return { value: tab };
         }
+        if (action === 'chatSelectModel') {
+          const tab = tabs.get(data?.id as string)!;
+          const updated = { ...tab, model: String(data?.value), revision: tab.revision + 1 };
+          tabs.set(updated.id, updated);
+          return { value: updated };
+        }
         if (action === 'chatSend') {
           const tab = tabs.get(data?.id as string)!;
-          const running = { ...tab, running: true, interruptible: true, revision: 1,
+          const running = { ...tab, running: true, interruptible: true, revision: tab.revision + 1,
             messages: [...tab.messages, { id: 'prompt', role: 'user' as const, text: String(data?.value) }] };
           tabs.set(running.id, running);
           return { value: running };
         }
         if (action === 'chatInterrupt') {
           const tab = tabs.get(data?.id as string)!;
-          receive({ ...tab, running: false, interruptible: false, revision: 2, notice: 'interrupted' });
+          receive({ ...tab, running: false, interruptible: false, revision: tab.revision + 1, notice: 'interrupted' });
           return { value: true };
         }
         if (action === 'chatClose') return { value: true };
@@ -134,13 +142,25 @@ test('sessions open separate chat tabs and keep drafts with their account', asyn
   await page.getByRole('button', { name: 'Sessions', exact: true }).click();
   const open = (name: string) => page.locator('.sessions-list > div').filter({ hasText: name })
     .getByRole('button', { name: 'Open in chat' }).click();
+  const picker = page.getByRole('dialog', { name: 'Open in chat' });
+  const account = picker.getByLabel('Account for this chat');
   await open('Project 1');
+  await expect(account).toHaveValue('fixture-0');
+  await picker.getByRole('button', { name: 'Open chat', exact: true }).click();
   const composer = page.getByRole('textbox', { name: 'Message for Codex' });
+  const model = page.getByRole('combobox', { name: 'Model', exact: true });
   await expect(page.locator('.chat-bubble strong')).toHaveText('context');
+  await model.selectOption('alternate');
+  await expect(model).toHaveValue('alternate');
   await composer.fill('first draft');
-  await page.getByRole('navigation', { name: 'Open sessions' }).getByRole('button', { name: 'History' }).click();
-  await open('Project 2');
+  const history = page.getByRole('navigation', { name: 'Open sessions' }).getByRole('button', { name: 'History' });
+  await history.click();
+  await open('Project 1');
+  await account.selectOption('fixture-1');
+  await expect(picker.getByText('A linked copy of the text messages will be opened on this account.')).toBeVisible();
+  await picker.getByRole('button', { name: 'Open chat', exact: true }).click();
   await expect(composer).toHaveValue('');
+  await expect(model).toHaveValue('fixture');
   await composer.fill('second prompt');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.locator('.chat-message.user')).toContainText('second prompt');
@@ -148,9 +168,11 @@ test('sessions open separate chat tabs and keep drafts with their account', asyn
   await expect(page.getByRole('status')).toContainText('Response stopped.');
   await page.getByRole('button', { name: 'Project 1 Studio Primary' }).click();
   await expect(composer).toHaveValue('first draft');
+  await expect(model).toHaveValue('alternate');
+  expect((await page.locator('.chat-tab').first().boundingBox())?.height).toBe((await history.boundingBox())?.height);
   await page.screenshot({ path: testInfo.outputPath('chat.png'), animations: 'disabled' });
-  await page.getByRole('button', { name: 'Close chat · Project 1' }).click();
-  await expect(page.getByRole('button', { name: 'Project 2 Product Engineering' })).toBeVisible();
+  await page.locator('.chat-tab.selected').getByRole('button', { name: 'Close chat · Project 1' }).click();
+  await expect(page.getByRole('button', { name: 'Project 1 Product Engineering' })).toBeVisible();
 });
 
 test('loading skeleton while the desktop service initializes', async ({ page }) => {

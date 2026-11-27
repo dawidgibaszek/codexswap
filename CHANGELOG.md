@@ -1,5 +1,11 @@
 # Dziennik zmian
 
+## 0.1.23 · 27 listopada 2026
+
+- Przy otwieraniu nowego lub zapisanego czatu można wybrać konto.
+- W nagłówku czatu można wybrać model dla następnej wiadomości. Każda karta ma własny wybór modelu.
+- Karty czatu mają tę samą wysokość co przycisk **Historia**.
+
 ## 0.1.22 · 27 listopada 2026
 
 - Opcja **Inny komputer** na karcie konta pozwala potwierdzić logowanie Codexa z drugiego urządzenia przy użyciu jednorazowego kodu.

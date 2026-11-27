@@ -27,6 +27,7 @@ type Send = (action: string, data?: Payload) => Promise<unknown>;
 type SharedAction = 'sharedLogin' | 'openProfileDesktop';
 type Overlay = { type: 'profile'; profile?: Profile } | { type: 'remove'; profile: Profile } |
   { type: 'launch' | 'useAccount'; id: string } | { type: 'shareSession'; id: string; thread: string; target: string; client: ClientKey | 'chat' } |
+  { type: 'chatAccount'; target: string; session?: { source: string; thread: string } } |
   { type: 'diagnose'; key: ClientKey } | { type: 'command' } | { type: 'clear' } | null;
 const stateText: Record<LimitState | Profile['auth'], [string, string]> = {
   available: ['Available', 'Dostępny'], near: ['Near limit', 'Blisko limitu'], reached: ['Limit reached', 'Osiągnięto limit'],
@@ -162,6 +163,7 @@ function App() {
   const launchingProfile = overlay?.type === 'launch' ? profiles.find((p) => p.id === overlay.id) : undefined;
   const usingAccount = overlay?.type === 'useAccount' ? profiles.find((p) => p.id === overlay.id) : undefined;
   const sharingSession = overlay?.type === 'shareSession' ? overlay : null;
+  const chatAccount = overlay?.type === 'chatAccount' ? overlay : null;
   const activeCli = profiles.filter((p) => p.running);
   const language = settings.language;
   const t: Text = (en, pl) => language === 'pl' ? pl : en;
@@ -170,6 +172,7 @@ function App() {
   const cli = !!clients.find((client) => client.key === 'cli')?.supported;
   const profileLabel = profiles.some((p) => p.id === sessionProfile) ? sessionProfile : 'all';
   const shareTargets = profiles.filter((p) => p.auth === 'signedIn');
+  const chatTargets = shareTargets.filter((p) => !p.running);
   const newSessionProfile = profileLabel === 'all'
     ? shareTargets.find((profile) => profile.id === selected) ?? shareTargets[0]
     : shareTargets.find((profile) => profile.id === profileLabel);
@@ -310,10 +313,18 @@ function App() {
     setActiveChat(chat.id);
     navigate('Sessions');
   }
-  async function openChat(id: string, thread?: string) {
+  function chooseChatAccount(preferred: string | null, session?: { source: string; thread: string }) {
+    const target = chatTargets.find((p) => p.id === preferred) ?? chatTargets.find((p) => p.id === selected) ?? chatTargets[0];
+    if (!target) return;
     setToast(null);
-    const result = await send('chatOpen', { id, thread }) as Chat | false;
-    if (result) showChat(result);
+    setOverlay({ type: 'chatAccount', target: target.id, session });
+  }
+  async function openChat(id: string, session?: { source: string; thread: string }) {
+    setToast(null);
+    const result = session && session.source !== id
+      ? await send('shareSession', { id: session.source, target: id, thread: session.thread, key: 'chat' })
+      : await send('chatOpen', { id, thread: session?.thread });
+    if (result) showChat(result as Chat);
   }
   async function launchFromDialog(id: string, thread?: string, standardHistory = false) {
     setToast(null);
@@ -541,7 +552,7 @@ function App() {
           </div>
           {route === 'Sessions' && !activeChat && <Sessions key={sessionRevision} profiles={profiles} profileId={profileLabel}
             chooseProfile={setSessionProfile} cli={cli} busy={!!busy} send={send} t={t} language={language}
-            onChat={availableSessionClients.chat ? (thread, id) => void openChat(id, thread) : undefined}
+            onChat={availableSessionClients.chat && chatTargets.length ? (thread, source) => chooseChatAccount(source, { source, thread }) : undefined}
             onShare={shareTargets.length ? showSharedSession : undefined}/>}
           {route === 'Automation' && <>
             <div className="panel settings-panel"><Section title={t('Profile assignment', 'Przypisanie profilu')}/>
@@ -610,7 +621,7 @@ function App() {
     {usingAccount && !login && <Modal title={t('Use selected account', 'Użyj wybranego konta')} close={closeOverlay} wide>
       <div className="launch-profile"><Avatar profile={usingAccount}/><div className="truncate"><strong>{usingAccount.name}</strong><small>{usingAccount.email}</small></div></div>
       <div className="account-targets">
-        {availableSessionClients.chat && <button className="btn" disabled={!!busy} onClick={() => void openChat(usingAccount.id)}>
+        {availableSessionClients.chat && <button className="btn" disabled={!!busy || !chatTargets.length} onClick={() => chooseChatAccount(usingAccount.id)}>
           <MessageSquare size={16}/>{t('Start a chat', 'Rozpocznij czat')}</button>}
         <button className="btn" disabled={!cli || !!busy} onClick={() => showLaunch(usingAccount.id)}><Terminal size={16}/>{t('Open Codex CLI', 'Otwórz Codex CLI')}</button>
         <button className="btn" disabled={!cli || !!busy || !clients.some((client) => client.key === 'ide' && !!client.extension)}
@@ -637,6 +648,26 @@ function App() {
           const action = toast.browserAction!;
           if (await send(action, { id: usingAccount.id, value: true }) === true) setOverlay(null);
         }}>{t('Authorize shared sign-in in browser', 'Autoryzuj wspólne logowanie w przeglądarce')}</button>}
+    </Modal>}
+    {chatAccount && <Modal title={chatAccount.session ? t('Open in chat', 'Otwórz w czacie') : t('Start a chat', 'Rozpocznij czat')}
+      close={() => { if (!busy) closeOverlay(); }}>
+      <label className="form-field">{t('Account for this chat', 'Konto dla tego czatu')}
+        <select value={chatAccount.target} disabled={!!busy}
+          onChange={(event) => setOverlay({ ...chatAccount, target: event.target.value })}>
+          {shareTargets.map((p) => <option key={p.id} value={p.id} disabled={p.running}>{[p.name, p.email].filter(Boolean).join(' · ')}</option>)}
+        </select>
+      </label>
+      {chatAccount.session && chatAccount.session.source !== chatAccount.target && <p>
+        {t('A linked copy of the text messages will be opened on this account.', 'Na tym koncie otworzy się powiązana kopia wiadomości tekstowych.')}
+      </p>}
+      {toast?.error && <p className="picker-error" role="alert">{toast.text}</p>}
+      <div className="modal-actions">
+        <button className="btn" disabled={!!busy} onClick={closeOverlay}>{t('Cancel', 'Anuluj')}</button>
+        <button className="btn primary" disabled={!!busy || !chatTargets.some((p) => p.id === chatAccount.target)}
+          onClick={() => void openChat(chatAccount.target, chatAccount.session)}>
+          {chatAccount.session ? t('Open chat', 'Otwórz czat') : t('Choose project folder', 'Wybierz folder projektu')}
+        </button>
+      </div>
     </Modal>}
     {sharingSession && <Modal title={t('Open shared conversation', 'Otwórz wspólną rozmowę')} close={() => { if (!busy) closeOverlay(); }}>
       <p>{t('When the destination uses a different history, Manager saves a linked copy of the text messages there.',
@@ -677,8 +708,8 @@ function App() {
         <strong>{launchingProfile.name}</strong><small>{[launchingProfile.email, launchingProfile.plan].filter(Boolean).join(' · ')}</small>
       </div></div>
       <div className="button-row chat-launch-options">
-        {availableSessionClients.chat && <button className="btn primary fresh-session" disabled={!!busy || launchingProfile.running}
-          onClick={() => void openChat(launchingProfile.id)}><MessageSquare size={17}/>{t('Start a chat', 'Rozpocznij czat')}</button>}
+        {availableSessionClients.chat && <button className="btn primary fresh-session" disabled={!!busy || !chatTargets.length}
+          onClick={() => chooseChatAccount(launchingProfile.id)}><MessageSquare size={17}/>{t('Start a chat', 'Rozpocznij czat')}</button>}
         <button className={'btn fresh-session' + (availableSessionClients.chat ? '' : ' primary')} disabled={!!busy} onClick={() => void launchFromDialog(launchingProfile.id)}>
           <Plus size={17}/>{t('Start a new CLI session', 'Rozpocznij nową sesję CLI')}
         </button>
@@ -686,7 +717,7 @@ function App() {
       <h3 className="picker-heading">{t('Resume a saved session', 'Wznów zapisaną sesję')}</h3>
       <Sessions key={launchingProfile.id} profiles={profiles} profileId={launchHistory || launchingProfile.id} chooseProfile={setLaunchHistory} cli={cli}
         busy={!!busy} send={send} t={t} language={language}
-        onChat={availableSessionClients.chat ? (thread, source) => void openChat(source, thread) : undefined}
+        onChat={availableSessionClients.chat && chatTargets.length ? (thread, source) => chooseChatAccount(launchingProfile.id, { source, thread }) : undefined}
         onResume={(thread, source) => {
           if (source === launchingProfile.id) void launchFromDialog(launchingProfile.id, thread);
           else showSharedSession(thread, source, launchingProfile.id);
@@ -727,7 +758,7 @@ function App() {
         {profiles.filter((p) => matches(p, query)).map((p) => <button key={p.id} onClick={() => { setRoute('Accounts'); setOverlay({ type: 'profile', profile: p }); }}><UsersRound size={15}/>{p.name}<ArrowRight size={13}/></button>)}
         {!query && <button onClick={add}><Plus size={15}/>{t('Add account', 'Dodaj konto')}<ArrowRight size={13}/></button>}
       </div></Modal>}
-    {toast && !launchingProfile && !usingAccount && !sharingSession && <div role={toast.error ? 'alert' : 'status'} className={'toast' + (toast.error ? ' error' : '')}>{toast.error ? <CircleAlert size={18}/> : <Check size={18}/>}<span>{toast.text}</span><button className="icon-btn" aria-label={t('Dismiss', 'Zamknij')} onClick={() => setToast(null)}><X size={15}/></button></div>}
+    {toast && !launchingProfile && !usingAccount && !sharingSession && !chatAccount && <div role={toast.error ? 'alert' : 'status'} className={'toast' + (toast.error ? ' error' : '')}>{toast.error ? <CircleAlert size={18}/> : <Check size={18}/>}<span>{toast.text}</span><button className="icon-btn" aria-label={t('Dismiss', 'Zamknij')} onClick={() => setToast(null)}><X size={15}/></button></div>}
   </div>;
 }
 

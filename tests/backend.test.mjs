@@ -284,7 +284,18 @@ test('chat streams through stdio and scopes interrupt and approvals to the corre
       const request = JSON.parse(line);
       if (request.method === 'initialize') reply(request.id, {});
       if (request.method === 'thread/start') reply(request.id, { thread: { id: threadId }, model: 'fixture' });
+      if (request.method === 'model/list') {
+        reply(request.id, request.params.cursor ? { data: [
+          { model: 'alternate', displayName: 'Alternate' },
+          { model: 'hidden-fixture', hidden: true },
+        ] } : { data: [{ model: 'fixture', displayName: 'Fixture' }], nextCursor: 'page-2' });
+      }
       if (request.method === 'turn/start') {
+        const expectedModel = request.params.input[0].text === 'First prompt' ? 'alternate' : undefined;
+        if (request.params.model !== expectedModel) {
+          console.log(JSON.stringify({ id: request.id, error: { message: 'Wrong model for this conversation' } }));
+          return;
+        }
         notify('turn/started', { turn: { id: 'turn' } });
         reply(request.id, { turn: { id: 'turn' } });
         notify('item/completed', { turnId: 'turn', item: { type: 'userMessage', id: 'user', content: request.params.input } });
@@ -322,7 +333,12 @@ test('chat streams through stdio and scopes interrupt and approvals to the corre
   }
   try {
     await Promise.all([first, second].map(async (chat) => { await chat.server.init(); await chat.open(); }));
+    assert.deepEqual(first.snapshot().models.map(({ id }) => id), ['fixture', 'alternate']);
+    assert.throws(() => first.selectModel('hidden-fixture'), /INVALID_INPUT/);
+    assert.equal(first.selectModel('alternate').model, 'alternate');
+    assert.equal(second.snapshot().model, 'fixture');
     await Promise.all([first.send('First prompt'), second.send('Second prompt')]);
+    assert.throws(() => first.selectModel('fixture'), /BUSY/);
     await waitFor(() => first.snapshot().approvals.length && second.snapshot().approvals.length);
     assert.deepEqual(first.snapshot().messages.map(({ text }) => text), ['First prompt', 'Streaming']);
     assert.deepEqual(second.snapshot().messages.map(({ text }) => text), ['Second prompt', 'Streaming']);

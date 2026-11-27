@@ -688,6 +688,8 @@ export class Manager extends EventEmitter {
     const chat = this.chats.get(id);
     if (!chat) throw new Error('SESSION_MISSING');
     if (action === 'chatSend') return chat.send(value);
+    if (action === 'chatModels') return chat.loadModels();
+    if (action === 'chatSelectModel') return chat.selectModel(value);
     if (action === 'chatInterrupt') return chat.interrupt();
     if (action === 'chatOlder') return chat.cursor ? chat.loadHistory() : chat.snapshot();
     if (action === 'chatAccept' || action === 'chatDecline') return chat.decide(value, action === 'chatAccept');
@@ -763,7 +765,7 @@ export class Manager extends EventEmitter {
       throw new Error('INVALID_INPUT');
     }
     const { id, target, key, value, thread } = data;
-    if (['chatList', 'chatSend', 'chatInterrupt', 'chatOlder', 'chatAccept', 'chatDecline', 'chatClose'].includes(action)) {
+    if (['chatList', 'chatSend', 'chatModels', 'chatSelectModel', 'chatInterrupt', 'chatOlder', 'chatAccept', 'chatDecline', 'chatClose'].includes(action)) {
       return this.runChat(action, data);
     }
     if (action === 'snapshot') return this.view();
