@@ -1,5 +1,11 @@
 # Dziennik zmian
 
+## 0.1.14 ? 27 listopada 2026
+
+- Zak?adka **Skille** pokazuje skille standardowego Codexa, zarz?dzanych profili i wybranego lokalnego repozytorium.
+- Skille mo?na importowa? z lokalnego repozytorium lub z publicznego linku na GitHubie. Import zachowuje pliki pomocnicze i chroni istniej?ce skille przed nadpisaniem.
+- Uproszczono nag??wki i uporz?dkowano nawigacj?.
+
 ## 0.1.13 · 27 listopada 2026
 
 - Historia sesji akceptuje liczniki podpowiedzi o dostępności modeli zapisywane przez Codex w konfiguracji profilu.

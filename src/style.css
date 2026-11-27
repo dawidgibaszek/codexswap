@@ -23,7 +23,7 @@ input,select{color:var(--text)}
 .search-button span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 kbd{white-space:nowrap;font:inherit;font-size:10px;color:var(--muted);background:var(--raised);border:1px solid var(--border);padding:1px 4px;border-radius:4px}
 .sidebar nav{display:grid;gap:3px}
-.sidebar nav button{display:flex;align-items:center;gap:10px;height:38px;text-align:left;border:1px solid transparent;border-radius:7px;padding:0 9px;color:var(--muted);font-size:12.5px;font-weight:520;transition:background .15s,color .15s}
+.sidebar nav button{display:flex;align-items:center;gap:10px;height:38px;text-align:left;border:1px solid transparent;border-radius:7px;padding:0 9px;color:var(--muted);font-size:13px;font-weight:520;transition:background .15s,color .15s}
 .sidebar nav button:hover,.search-button:hover,.icon-btn:hover{background:var(--raised);color:var(--text)}
 .sidebar nav button.active{border-color:color-mix(in srgb,var(--brand) 22%,var(--border));background:color-mix(in srgb,var(--brand) 13%,var(--sidebar));color:var(--accent)}
 .nav-group{display:grid;gap:3px}
@@ -37,14 +37,13 @@ kbd{white-space:nowrap;font:inherit;font-size:10px;color:var(--muted);background
 .green-dot,.app-status i,.client-state i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--subtle)}
 .app-status .green-dot,.client-state .green-dot{background:var(--green)}
 .workspace{min-width:0}
-.topbar{height:54px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;padding:0 28px;background:var(--bg)}
+.topbar{display:none;height:54px;border-bottom:1px solid var(--border);align-items:center;padding:0 28px;background:var(--bg)}
 .topbar>div{display:flex;align-items:center;gap:10px}
-.breadcrumb{display:flex;align-items:center;gap:9px;color:var(--subtle);font-size:12px}
+.mobile-brand{font-weight:650}
 .hamburger{display:none!important}
 .icon-btn{display:inline-grid;place-items:center;min-width:30px;height:30px;border-radius:6px;color:var(--muted);flex:none;transition:background .15s,color .15s}
-.demo-pill{display:flex;align-items:center;gap:4px;color:var(--accent);background:color-mix(in srgb,var(--brand) 14%,var(--raised));font-size:10px;letter-spacing:.08em;padding:3px 6px;border-radius:5px;font-weight:650}
-main{max-width:1500px;margin:0 auto;padding:26px 28px 38px}
-.page-head{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:23px}
+main{max-width:1440px;margin:0 auto;padding:28px 28px 38px}
+.page-head{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:22px;padding-bottom:18px;border-bottom:1px solid var(--border)}
 h1{font-size:30px;font-weight:640;line-height:1.15;letter-spacing:-.045em}
 .page-head p{color:var(--muted);font-size:13px;margin-top:7px}
 .button-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -58,7 +57,7 @@ h1{font-size:30px;font-weight:640;line-height:1.15;letter-spacing:-.045em}
 .text-btn{display:inline-flex;align-items:center;gap:6px;color:var(--accent);font-weight:550;font-size:12px;min-height:27px;text-align:left}
 .text-btn:hover:enabled{color:var(--text)}
 .danger-text{color:var(--red)!important}
-.panel{background:var(--panel);border:1px solid var(--border);border-radius:14px;min-width:0}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;min-width:0}
 .grid{display:grid;gap:12px}
 .stat-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
 .client-grid,.profile-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -218,6 +217,23 @@ dialog::backdrop{background:#04040bc0;backdrop-filter:blur(2px)}
 @keyframes pulse{50%{opacity:.53}}@keyframes spin{to{transform:rotate(360deg)}}@keyframes appear{from{transform:translateY(4px);opacity:.6}to{transform:translateY(0);opacity:1}}
 @media(max-width:1080px){.shell{grid-template-columns:188px minmax(0,1fr)}main{padding-left:20px;padding-right:20px}.topbar{padding-inline:20px}.grid{gap:9px}.stat{padding:10px}}
 @media(max-width:890px){.profile-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.client-card{padding-inline:9px}.client-actions{flex-wrap:wrap}}
-@media(max-width:730px){.shell{display:block}.hamburger{display:inline-grid!important}.sidebar{position:fixed;left:0;top:54px;width:195px;height:calc(100dvh - 54px);box-shadow:12px 0 30px var(--shadow);display:none}.sidebar.mobile-open{display:flex}.topbar{position:sticky;top:0;z-index:5}.client-card{padding-inline:10px}}
+@media(max-width:730px){.shell{display:block}.hamburger{display:inline-grid!important}.sidebar{position:fixed;left:0;top:54px;width:195px;height:calc(100dvh - 54px);box-shadow:12px 0 30px var(--shadow);display:none}.sidebar.mobile-open{display:flex}.topbar{display:flex;position:sticky;top:0;z-index:5}.client-card{padding-inline:10px}}
 @media(max-width:535px){main{padding-inline:12px}.topbar{padding-inline:11px}.client-grid,.profile-grid{grid-template-columns:1fr}.page-head{align-items:flex-start;flex-wrap:wrap}.usage-row{grid-template-columns:1fr;gap:6px}.sessions-list>div{flex-wrap:wrap}.sessions-list>div>span{min-width:70%}.demo-banner{align-items:flex-start;flex-wrap:wrap}.sync-line{align-items:flex-start;flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+/* Skills use the same fields, surfaces and buttons as the rest of the workspace. */
+.skill-location{max-width:340px;margin-bottom:18px}
+.skill-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.skill-panel{padding:18px;display:grid;gap:12px}
+.skill-panel h2{font-size:17px;font-weight:615;letter-spacing:-.025em}
+.skill-panel .form-field{margin:0}
+.skill-panel>.btn{justify-self:start}
+.skill-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.skill-list{list-style:none;padding:0;margin:0}
+.skill-list li{display:flex;align-items:center;gap:10px;padding:11px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.skill-list svg{color:var(--accent)}
+@media(max-width:880px){.skill-grid{grid-template-columns:1fr}}
+.repository-skills{grid-column:1/-1}
+.repository-skills .skill-heading{flex-wrap:wrap}
+.repository-skills .skill-list li>span{flex:1;min-width:0}
+.repository-path{overflow-wrap:anywhere}

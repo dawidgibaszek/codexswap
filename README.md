@@ -2,7 +2,7 @@
   <img src="resources/icon.png" width="88" alt="CodexSwap icon">
   <h1>CodexSwap</h1>
   <p>A Windows desktop app for switching between Codex profiles, checking usage, and picking up local sessions.</p>
-  <p><strong><a href="https://github.com/dawidgibaszek/codexswap/releases/download/v0.1.13/CodexSwap-Setup-0.1.13-win-x64.exe">Download for Windows x64</a></strong> · <a href="INSTALLATION.md">Instalacja po polsku</a> · <a href="USER_GUIDE.md">Podręcznik</a></p>
+  <p><strong><a href="https://github.com/dawidgibaszek/codexswap/releases/download/v0.1.14/CodexSwap-Setup-0.1.14-win-x64.exe">Download for Windows x64</a></strong> · <a href="INSTALLATION.md">Instalacja po polsku</a> · <a href="USER_GUIDE.md">Podręcznik</a></p>
 </div>
 
 ![CodexSwap overview with fictional profiles and usage meters](artifacts/screenshots/public/overview.png)
@@ -17,6 +17,7 @@ CodexSwap installs as **Codex Manager**. It keeps each managed profile’s Codex
 | Check usage | See the latest usage readings, reset times, and notifications for your managed accounts. |
 | Shared history | Browse sessions across profiles and open the latest linked conversation in Codex CLI, VS Code, or Codex Desktop. A different history store receives a saved copy of the text messages. |
 | Open Codex Desktop | Use the shared Codex sign-in on Windows. When separate authorization is needed, you choose whether to open it in your browser. |
+| Manage skills | Browse skills in a local repository and import them into standard Codex or a managed profile. You can also import from a public GitHub link. |
 | Try the app | Explore the built-in Demo with six fictional profiles before adding your own. |
 
 ## Screenshots

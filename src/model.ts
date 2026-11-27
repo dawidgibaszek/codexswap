@@ -1,4 +1,4 @@
-export const routes = ['Overview', 'Accounts', 'Integrations', 'Usage', 'Sessions', 'Automation', 'Activity', 'Security', 'Settings'] as const;
+export const routes = ['Overview', 'Accounts', 'Integrations', 'Usage', 'Sessions', 'Automation', 'Activity', 'Security', 'Settings', 'Skills'] as const;
 export type Route = typeof routes[number];
 export const colors = ['indigo', 'teal', 'sky', 'orange', 'pink', 'amber'] as const;
 export type ClientKey = 'cli' | 'ide' | 'desktop';
@@ -125,6 +125,11 @@ export const eventNames: Record<string, [string, string]> = {
 };
 
 export const errors: Record<string, [string, string]> = {
+  SKILL_LINK: ['Enter a GitHub folder or SKILL.md link.', 'Podaj link do katalogu na GitHubie lub do pliku SKILL.md.'],
+  SKILL_DOWNLOAD: ['Could not download the skill from GitHub. Check the link and try again.', 'Nie uda?o si? pobra? skilla z GitHuba. Sprawd? link i spr?buj ponownie.'],
+  SKILL_EXISTS: ['A skill with this name already exists in this folder.', 'Skill o tej nazwie ju? istnieje w tym katalogu.'],
+  SKILL_FORMAT: ['The folder needs a SKILL.md file and files with Windows-compatible names.', 'Katalog musi zawiera? plik SKILL.md i pliki o nazwach obs?ugiwanych przez Windows.'],
+  SKILL_TOO_LARGE: ['The skill or its repository exceeds the import limits.', 'Skill lub jego repozytorium przekracza limity importu.'],
   BUSY: ['Another operation is in progress.', 'Trwa inna operacja.'],
   INVALID_INPUT: ['Check the entered values and try again.', 'Sprawdź wprowadzone wartości i spróbuj ponownie.'],
   CLI_UNSUPPORTED: ['This operation requires Codex CLI 0.172.0.', 'Ta operacja wymaga Codex CLI 0.172.0.'],

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { version } from '../package.json';
 import {
-  Activity, ArrowDownUp, ArrowRight, ArrowUpRight, Bell, ChartNoAxesCombined, Check,
+  Activity, ArrowDownUp, ArrowRight, ArrowUpRight, Bell, Blocks, ChartNoAxesCombined, Check,
   ChevronRight, CircleAlert, Clock3, CodeXml, Command, Download, Ellipsis, ExternalLink, Folder, LayoutGrid,
   List, ListFilter, LockKeyhole, Menu, Monitor, Moon, Plus, RefreshCw, Search, Settings2, ShieldCheck,
   SlidersHorizontal, Sun, Terminal, UserRoundCheck, UsersRound, X, Zap,
@@ -11,14 +11,15 @@ import '@fontsource-variable/geist';
 import './style.css';
 import { WindowBar } from './UsageWindowBar';
 import { Sessions } from './Sessions';
+import { Skills } from './Skills';
 import {
   blank, clientNames, colors, errors, eventNames, formatDate, makeDemo, matches, nextReset, relative,
   routes, type Client, type ClientKey, type Event, type Fields, type Payload, type Profile, type Route,
   type LimitState, type Session, type Settings, type Snapshot,
 } from './model';
 
-const navIcons = [LayoutGrid, UsersRound, Monitor, ChartNoAxesCombined, Folder, Zap, Activity, ShieldCheck, Settings2];
-const routePl = ['Przegląd', 'Konta', 'Integracje', 'Limity', 'Sesje', 'Automatyzacja', 'Historia', 'Bezpieczeństwo', 'Ustawienia'];
+const navIcons = [LayoutGrid, UsersRound, Monitor, ChartNoAxesCombined, Folder, Zap, Activity, ShieldCheck, Settings2, Blocks];
+const routePl = ['Przegląd', 'Konta', 'Integracje', 'Limity', 'Sesje', 'Automatyzacja', 'Historia', 'Bezpieczeństwo', 'Ustawienia', 'Skille'];
 const clientIcons = { cli: Terminal, ide: CodeXml, desktop: Monitor };
 const sampleSessions: Session[] = [
   { id: 'demo-session-1', cwd: 'C:\\Projects\\studio-portal', updatedAt: Date.now() - 1200000, status: 'idle', favorite: true, canResume: true },
@@ -307,6 +308,7 @@ function App() {
           : tr('Conversation opened on the selected account.', 'Otwarto rozmowę na wybranym koncie.'));
       }
       if (action === 'sharedLogin' && value === true) showToast(tr('Shared sign-in verified for the next launch.', 'Potwierdzono wspólne logowanie dla kolejnego uruchomienia.'));
+      if ((action === 'importSkill' || action === 'importRepositorySkill') && typeof value === 'string') showToast(tr('Skill imported. Reopen the Codex session to use it.', 'Zaimportowano skill. Otw?rz ponownie sesj? Codexa, aby go u?y?.'));
       return value;
     } catch {
       if (!demoRef.current) showToast(t('Local service unavailable.', 'Usługa lokalna niedostępna.'), true);
@@ -353,6 +355,7 @@ function App() {
     Accounts: t('Organize profiles and manage their sign-ins.', 'Organizuj profile i zarządzaj logowaniem.'),
     Integrations: t('Check local clients and their supported capabilities.', 'Sprawdź lokalnych klientów i ich funkcje.'),
     Usage: t('Track account limits and upcoming resets.', 'Sprawdzaj limity kont i najbliższe resety.'),
+    Skills: t('Install and browse skills for each Codex folder.', 'Instaluj i przegl?daj skille dost?pne w poszczeg?lnych katalogach Codexa.'),
     Sessions: t('Find and resume sessions from managed CLI profiles.', 'Znajduj i wznawiaj sesje zarządzanych profili CLI.'),
     Automation: t('Control monitoring and limit notifications.', 'Steruj monitorowaniem i powiadomieniami o limitach.'),
     Activity: t('Review local changes, diagnostics, and usage events.', 'Przejrzyj lokalne zmiany, diagnostykę i zdarzenia limitów.'),
@@ -387,7 +390,7 @@ function App() {
       <button className="brand" onClick={() => navigate('Overview')}><Logo/><span>Codex Manager</span></button>
       <button className="search-button" onClick={() => { setQuery(''); setOverlay({ type: 'command' }); }}><Search size={15}/><span>{t('Search anything…', 'Szukaj…')}</span><kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} K</kbd></button>
       <nav aria-label={t('Main navigation', 'Nawigacja główna')}>
-        {([['Overview', 'Accounts', 'Usage', 'Sessions'], ['Integrations', 'Automation', 'Activity', 'Security', 'Settings']] as Route[][]).map((group) =>
+        {([['Overview', 'Accounts', 'Usage', 'Sessions', 'Skills'], ['Integrations', 'Automation', 'Activity', 'Security', 'Settings']] as Route[][]).map((group) =>
           <div className="nav-group" key={group[0]}>{group.map((name) => {
             const Icon = navIcons[routes.indexOf(name)];
             return <button key={name} onClick={() => navigate(name)} className={route === name ? 'active' : ''} aria-current={route === name ? 'page' : undefined}>
@@ -403,8 +406,7 @@ function App() {
     </aside>
     <div className="workspace">
       <header className="topbar"><div><button className="icon-btn hamburger" onClick={() => setMobile((value) => !value)} aria-expanded={mobile} aria-label={t('Menu', 'Menu')}><Menu size={19}/></button>
-        <span className="breadcrumb">{title(route)}</span></div>
-        <div>{demo && <span className="demo-pill"><Zap size={12}/> DEMO</span>}<button className="icon-btn" title={t('Activity', 'Historia')} aria-label={t('Activity', 'Historia')} onClick={() => navigate('Activity')}><Bell size={17}/></button></div>
+        <span className="mobile-brand">Codex Manager</span></div>
       </header>
       <main id="content">
         {demo && <div className="demo-banner"><span><Zap size={15}/>{t('Demo workspace · Simulated accounts and integrations', 'Tryb DEMO · Symulowane konta i integracje')}</span>{bridge && <button className="text-btn" onClick={() => void toggleDemo()}>{t('Exit demo', 'Wyjdź z DEMO')}<ArrowRight size={14}/></button>}</div>}
@@ -495,6 +497,7 @@ function App() {
                 : <div className="quiet"><CircleAlert size={16}/>{t('Add a CLI profile and sign in to see account usage.', 'Dodaj profil CLI i zaloguj się, aby sprawdzić limity.')}</div>}
             </div>
           </>}
+          {route === 'Skills' && <Skills profiles={profiles} selected={selected} demo={demo} t={t} send={send}/>}
           {route === 'Sessions' && <Sessions key={`${demo ? 'demo' : 'local'}-${sessionRevision}`} profiles={profiles} profileId={profileLabel}
             chooseProfile={setSessionProfile} cli={cli} busy={!!busy} send={send} t={t} language={language}
             onShare={shareTargets.length ? showSharedSession : undefined}/>}

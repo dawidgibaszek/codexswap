@@ -11,6 +11,7 @@ const entry = 'app://manager/index.html';
 const icon = path.join(base, 'resources', 'icon.png');
 const csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
 const validErrors = new Set([
+  'SKILL_LINK', 'SKILL_DOWNLOAD', 'SKILL_EXISTS', 'SKILL_FORMAT', 'SKILL_TOO_LARGE',
   'BUSY', 'INVALID_INPUT', 'PROFILE_MISSING', 'CLIENT_MISSING', 'CLI_UNSUPPORTED', 'SESSION_ACTIVE',
   'SESSION_MISSING', 'SESSION_CONTEXT_EMPTY', 'SESSION_HISTORY_TOO_LARGE', 'SESSION_TRANSFERRED_OPEN_FAILED',
   'DESKTOP_ACCOUNT_MISMATCH', 'LOGIN_REQUIRED', 'LOGIN_TIMEOUT', 'LOGIN_FAILED', 'LOGIN_RESPONSE_INVALID',

@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import { importRepositorySkill, importSkill, listSkills } from './skills.mjs';
 import path from 'node:path';
 import { allowedLoginUrl, identifier, plainPath, profileHome, scanProcesses } from './platform.mjs';
 import * as cli from './adapters/cli.mjs';
@@ -650,7 +651,31 @@ export class Manager extends EventEmitter {
       this.change();
       return;
     }
+    const skillsHome = async (create) => {
+      if (id === undefined) return cli.sharedCliHome(this.root, create);
+      return profileHome(this.root, this.store.profile(id).id);
+    };
+    if (action === 'listSkills') {
+      try { return await listSkills(await skillsHome(false)); }
+      catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+    }
+    const repositorySkills = async (folder) => folder
+      ? { folder, items: await listSkills(await plainPath(folder, true), true) } : null;
+    if (action === 'listRepositorySkills') return repositorySkills(this.store.readSetting('skillsRepository'));
     const actions = {
+      chooseSkillsRepository: async () => {
+        const folder = await this.system.chooseDirectory();
+        if (!folder) return null;
+        const result = await repositorySkills(folder);
+        this.store.setting('skillsRepository', folder);
+        return result;
+      },
+      importRepositorySkill: async () => {
+        const folder = this.store.readSetting('skillsRepository');
+        if (!folder) throw new Error('INVALID_INPUT');
+        return importRepositorySkill(await skillsHome(true), folder, value);
+      },
+      importSkill: async () => importSkill(await skillsHome(true), value),
       scan: () => this.scan(),
       security: async () => {
         this.security = await this.system.check();
