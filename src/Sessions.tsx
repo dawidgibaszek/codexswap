@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, CircleAlert, Folder, RefreshCw, Search, Star, Terminal } from 'lucide-react';
-import { formatDate, relative, type Payload, type Profile, type Session } from './model';
+import { errors, formatDate, relative, type Payload, type Profile, type Session } from './model';
 
 type Page = {
   profile: string;
   phase: 'idle' | 'loading' | 'ready' | 'error';
   items: Session[];
   more: boolean;
-  incomplete?: boolean;
+  unavailable?: { id: string; error: string }[];
 };
 
 const emptyPage: Page = { profile: '', phase: 'idle', items: [], more: false };
@@ -28,18 +28,32 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
   const [query, setQuery] = useState('');
   const [favorites, setFavorites] = useState(false);
   const sequence = useRef(0);
+  const refreshOnReturn = useRef(false);
   const current = page.profile === profileId ? page : emptyPage;
 
   async function load(more = false) {
     const requested = ++sequence.current;
     setPage({ ...current, profile: profileId, phase: 'loading' });
-    const result = await send('sessions', { id: profileId, value: more }) as Pick<Page, 'items' | 'more' | 'incomplete'> | false;
+    const result = await send('sessions', { id: profileId, value: more }) as Pick<Page, 'items' | 'more' | 'unavailable'> | false;
     if (requested !== sequence.current) return;
     setPage(result ? { ...result, profile: profileId, phase: 'ready' } : { ...current, profile: profileId, phase: 'error' });
   }
 
   useEffect(() => {
-    if (profileId && cli && !busy && current.phase === 'idle') void load();
+    if (profileId && cli && !busy && current.phase !== 'loading' && (current.phase === 'idle' || refreshOnReturn.current)) {
+      refreshOnReturn.current = false;
+      void load();
+    }
+  });
+
+  useEffect(() => {
+    const onFocus = () => {
+      if (!profileId || !cli || (!onResume && document.querySelector('dialog[open]'))) return;
+      if (busy || current.phase === 'loading') refreshOnReturn.current = true;
+      else void load();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   });
 
   const items = current.items.filter((item) => (!favorites || item.favorite) &&
@@ -70,7 +84,15 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
       <label className="field-search"><Search size={15}/><input placeholder={t('Find a session…', 'Znajdź sesję…')} value={query} onChange={(e) => setQuery(e.target.value)}/></label>
     </div>
     {current.phase === 'error' && items.length > 0 && <div className="notice"><CircleAlert size={16}/>{t('Refresh failed. Showing the last loaded list.', 'Odświeżanie nie powiodło się. Wyświetlam ostatnią wczytaną listę.')}</div>}
-    {current.incomplete && <div className="notice"><CircleAlert size={16}/>{t('Some account histories could not be loaded.', 'Nie udało się odczytać historii części kont.')}</div>}
+    {!!current.unavailable?.length && <div className="notice" role="status">
+      <CircleAlert size={16}/>
+      <div>
+        <strong>{t('Could not read history for these accounts', 'Nie udało się odczytać historii tych kont')}</strong>
+        {current.unavailable.map(({ id, error }) => <div key={id}>
+          {profiles.find((p) => p.id === id)?.name ?? t('Account', 'Konto')} · {t(...(errors[error] ?? errors.CODEX_REQUEST_FAILED))}
+        </div>)}
+      </div>
+    </div>}
     {onResume && profile?.running && items.length > 0 && <p className="quiet">{t('Close this profile’s open CLI windows before resuming a saved session.', 'Zamknij otwarte konsole tego profilu, aby wznowić zapisaną sesję.')}</p>}
     {items.length ? <div className={'panel sessions-list' + (onResume ? ' picker-results' : '')} aria-busy={refreshing}>{items.map((item) => {
       const source = item.source ?? profileId;

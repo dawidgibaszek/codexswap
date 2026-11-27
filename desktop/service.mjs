@@ -475,12 +475,15 @@ export class Manager extends EventEmitter {
   async snapshotSharedSessions(more) {
     const profiles = this.store.profiles.filter((profile) => profile.auth === 'signedIn');
     const pages = [];
-    let incomplete = false;
+    const unavailable = [];
     for (const { id } of profiles) {
       try {
         const page = await this.snapshotSessions(id, more && this.sessions.has(id), true);
         pages.push([id, page]);
-      } catch { incomplete = true; }
+      } catch (error) {
+        const code = error?.message;
+        unavailable.push({ id, error: refreshErrors.has(code) || code === 'LOGIN_REQUIRED' ? code : 'CODEX_REQUEST_FAILED' });
+      }
     }
     if (this.clients.desktop?.detected) {
       try {
@@ -505,7 +508,7 @@ export class Manager extends EventEmitter {
       seen.add(group);
       return true;
     });
-    return { items, more: pages.some(([, page]) => page.more), incomplete };
+    return { items, more: pages.some(([, page]) => page.more), unavailable };
   }
 
   sessionList(id) {

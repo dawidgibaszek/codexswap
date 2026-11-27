@@ -1,5 +1,10 @@
 # Dziennik zmian
 
+## 0.1.13 · 27 listopada 2026
+
+- Historia sesji akceptuje liczniki podpowiedzi o dostępności modeli zapisywane przez Codex w konfiguracji profilu.
+- Lista sesji odświeża się po powrocie do Managera. Jeśli odczyt historii się nie uda, Manager wskazuje profil i przyczynę.
+
 ## 0.1.12 · 27 listopada 2026
 
 - Manager akceptuje decyzje o zaufaniu do projektu zapisywane przez Codex w konfiguracji profilu.

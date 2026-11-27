@@ -100,7 +100,9 @@ test('Windows CLI preferences allow refresh and extra profile settings produce a
     assert.deepEqual(await manager.refresh(id), { updated: 1, errors: 0 });
   }
   const project = '[projects.' + JSON.stringify(path.join(root, 'example project')) + ']\n';
+  const modelNotice = '[tui.model_availability_nux]\n"fixture-model" = ';
   for (const config of ['[windows]\nsandbox="custom"', '[tui]\nscreen_reader_detection_done="true"',
+    modelNotice + '"wrong"', modelNotice + '-1', modelNotice + '1.5', modelNotice + '4294967296',
     project + 'trust_level="custom"', project + 'trust_level="trusted"\nextra=true',
     '[projects.relative]\ntrust_level="trusted"',
     '[windows]\nsandbox="elevated"\n[tui.extra]\nx=1', 'chatgpt_base_url="https://example.invalid"', '[tui']) {
@@ -111,7 +113,8 @@ test('Windows CLI preferences allow refresh and extra profile settings produce a
   }
   assert.equal(calls, 2);
   await writeFile(file, '# Written by Codex\nwindows.sandbox = "elevated"\ncli_auth_credentials_store = "keyring"\n'
-    + project + 'trust_level="trusted"\n[projects.' + JSON.stringify(path.join(root, 'other project')) + ']\ntrust_level="untrusted"\n');
+    + project + 'trust_level="trusted"\n[projects.' + JSON.stringify(path.join(root, 'other project')) + ']\ntrust_level="untrusted"\n'
+    + modelNotice + '3\n');
   assert.deepEqual(await manager.refresh(id), { updated: 1, errors: 0 });
   assert.equal(store.profile(id).error, null);
 });
@@ -424,6 +427,13 @@ test('local Codex lists the most recently updated sessions in the correct profil
     });
     const shared = await manager.run('sessions', { id: 'all' });
     assert.deepEqual(shared.items.map(({ id }) => id), [copyId, older]);
+    assert.deepEqual(shared.unavailable, []);
+    const rejected = db.add(profile);
+    db.applyAccount(rejected, { auth: 'signedIn', email: 'fixture@example.com', plan: 'plus' }, Date.now());
+    await writeFile(path.join(await profileHome(root, rejected), 'config.toml'), '[tui.model_availability_nux]\nfixture="invalid"\n');
+    const partial = await manager.run('sessions', { id: 'all' });
+    assert.deepEqual(partial.unavailable, [{ id: rejected, error: 'PROFILE_CONFIG_UNSUPPORTED' }]);
+    assert.deepEqual(partial.items.map(({ id }) => id), [copyId, older]);
     manager.clients.ide = { detected: true, extension: 'fixture' };
     manager.requireIdeClosed = async () => {};
     manager.openProfileIde = async (...args) => { handoff.push(args); };

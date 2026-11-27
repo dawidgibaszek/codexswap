@@ -128,6 +128,34 @@ test('loading skeleton while the desktop service initializes', async ({ page }) 
   await shot(page, '15-loading');
 });
 
+test('shared history refreshes when returning to the window and identifies unreadable profiles', async ({ page }) => {
+  await page.addInitScript((snapshot) => {
+    let saved = false;
+    window.manager = {
+      watch: () => () => {},
+      navigate: () => () => {},
+      run: async (action) => {
+        if (action === 'snapshot') return { value: snapshot };
+        if (action === 'fixtureSaved') { saved = true; return {}; }
+        if (action === 'sessions') return { value: {
+          items: saved ? [{ id: 'newly-saved', name: 'New conversation', cwd: 'C:/Workspace', source: 'demo-0',
+            updatedAt: Date.now(), status: 'idle', canResume: true, favorite: false }] : [],
+          more: false, unavailable: [{ id: 'demo-1', error: 'PROFILE_CONFIG_UNSUPPORTED' }],
+        } };
+        return { error: 'INVALID_INPUT' };
+      },
+    };
+  }, makeDemo());
+  await page.goto('/');
+  await page.getByRole('navigation').getByRole('button', { name: 'Sessions', exact: true }).click();
+  await expect(page.getByText(/Product Engineering · .*config.toml/)).toBeVisible();
+  await page.evaluate(async () => {
+    await window.manager!.run('fixtureSaved');
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(page.getByText('New conversation', { exact: true })).toBeVisible();
+});
+
 test('launch picker passes the selected account and saved session to the desktop backend', async ({ page }) => {
   await page.addInitScript((snapshot) => {
     let resume = '';

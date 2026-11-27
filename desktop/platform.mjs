@@ -68,6 +68,8 @@ async function checkProfileConfig(file) {
       }
       for (const [key, value] of Object.entries(table)) {
         if (section === 'tui' && key === 'screen_reader_detection_done' && typeof value === 'boolean') continue;
+        if (section === 'tui' && key === 'model_availability_nux' && isTable(value)
+            && Object.values(value).every((count) => Number.isInteger(count) && count >= 0 && count <= 0xffffffff)) continue;
         if (section === 'windows' && key === 'sandbox' && ['elevated', 'unelevated'].includes(value)) continue;
         throw new Error('PROFILE_CONFIG_UNSUPPORTED');
       }
