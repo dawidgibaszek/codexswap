@@ -1,0 +1,634 @@
+import { EventEmitter } from 'node:events';
+import { realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { allowedLoginUrl, identifier, plainPath, profileHome, scanProcesses } from './platform.mjs';
+import * as cli from './adapters/cli.mjs';
+import * as ide from './adapters/ide.mjs';
+import * as desktop from './adapters/desktop.mjs';
+import { AppServer, accountKey, accountView, limitEvidence, usageState, windowsView, sessionView, sessionContext, workspaceId } from './protocol.mjs';
+import { validSetting } from './store.mjs';
+import { recentSessionUsage } from './session-usage.mjs';
+
+const adapters = { cli, ide, desktop };
+const refreshErrors = new Set(['PROFILE_CONFIG_UNSUPPORTED', 'UNEXPECTED_PROFILE_FILE', 'UNSAFE_PATH', 'ACCOUNT_MISMATCH',
+  'LOGIN_UNCONFIRMED', 'USAGE_OWNER_MISMATCH', 'CODEX_REQUEST_FAILED', 'CODEX_TIMEOUT', 'CODEX_UNAVAILABLE',
+  'CLI_UNSUPPORTED', 'SHARED_CONFIG_UNSUPPORTED']);
+
+function refreshError(error) {
+  return refreshErrors.has(error?.message) ? error.message : 'USAGE_UNAVAILABLE';
+}
+
+async function readUsage(server, expected) {
+  const usage = await server.request('account/rateLimits/read', { excludeResetCreditDetails: true });
+  const account = await server.request('account/read', { refreshToken: false });
+  if (!expected || accountKey(account) !== expected || (usage?.accountId != null && usage.accountId !== workspaceId(account))) {
+    throw new Error('USAGE_OWNER_MISMATCH');
+  }
+  return { windows: windowsView(usage), evidence: limitEvidence(usage), updated: Date.now() };
+}
+
+export class Manager extends EventEmitter {
+  clients = {};
+  running = {};
+  lastScan = null;
+  lastSync = null;
+  standardUsage = null;
+  sessionUsage = [];
+  busy = null;
+  login = null;
+  timer = null;
+  servers = new Set();
+  retries = new Map();
+  sessions = new Map();
+  monitoringStopped = false;
+  nextCycle = 0;
+  canceled = false;
+  demo = false;
+  constructor(store, root, system) {
+    super();
+    this.store = store;
+    this.root = root;
+    this.system = system;
+    this.lastSync = this.store.readSetting('lastSync') ?? null;
+  }
+
+  view() {
+    const clients = Object.entries(adapters).map(([key]) => {
+      const { detected = null, version = null, supported = false, extension = null } = this.clients[key] ?? {};
+      return { key, detected, version, supported, extension, running: this.running[key] ?? null };
+    });
+    const profiles = this.store.profiles.map((profile) => ({ ...profile, running: !!this.store.pid(profile.id) }));
+    let standardUsage = this.standardUsage;
+    if (standardUsage?.identity) {
+      const { identity, evidence, ...reading } = standardUsage;
+      const match = profiles.find((profile) => this.store.identity(profile.id) === identity);
+      standardUsage = { ...reading, profileId: match?.id ?? null, blockedScopes: evidence.blockedScopes,
+        state: usageState(reading.windows, reading.updated, Date.now(), evidence) };
+    }
+    return { profiles, clients, settings: this.store.settings, selected: this.store.selected, cliProfile: this.store.cliProfile,
+      standardUsage, sessionUsage: this.sessionUsage.filter((w) => w.reset > Date.now()),
+      lastScan: this.lastScan, lastSync: this.lastSync, busy: this.busy, login: this.login,
+      activity: this.store.activity(), security: this.security ?? null };
+  }
+
+  change() { this.emit('change', this.view()); }
+
+  async exclusive(kind, callback) {
+    if (this.busy) throw new Error('BUSY');
+    this.busy = kind;
+    this.change();
+    try { return await callback(); }
+    catch (error) { this.store.log('operationFailed'); throw error; }
+    finally { this.busy = null; this.change(); }
+  }
+
+  async scan() {
+    const previous = this.clients;
+    const [running, entries] = await Promise.all([scanProcesses(),
+      Promise.all(Object.entries(adapters).map(async ([key, adapter]) => [key, await adapter.detect()]))]);
+    this.clients = Object.fromEntries(entries);
+    this.running = running;
+    this.lastScan = Date.now();
+    for (const [key, item] of entries) {
+      if (item.detected && !previous[key]?.detected) this.store.log('clientDetected');
+      if (item.detected === false && previous[key]?.detected) this.store.log('clientLost');
+    }
+    this.store.log('diagnostics');
+  }
+
+  get bin() {
+    if (!this.clients.cli?.supported) throw new Error('CLI_UNSUPPORTED');
+    return this.clients.cli.bin;
+  }
+
+  async rpc(id, callback, allowRunning = false, options) {
+    this.store.profile(id);
+    if (!allowRunning && this.store.pid(id)) throw new Error('SESSION_ACTIVE');
+    const home = await profileHome(this.root, id);
+    return this.withServer(home, callback, options);
+  }
+
+  async withServer(home, callback, options) {
+    const server = new AppServer(this.bin, home, options);
+    this.servers.add(server);
+    try { await server.init(); return await callback(server); }
+    finally { await server.close(); this.servers.delete(server); }
+  }
+
+  async checkLogin(server, id, justSignedIn = false) {
+    const previous = this.store.profile(id);
+    const response = await server.request('account/read', { refreshToken: false });
+    const account = accountView(response);
+    if (account.auth === 'signedIn') {
+      const identity = accountKey(response);
+      const bound = this.store.identity(id);
+      if (!identity) {
+        this.store.clearUsage(id);
+        throw new Error('LOGIN_UNCONFIRMED');
+      }
+      // Old profiles had no stored workspace ID. Use their verified metadata or an explicit private re-login.
+      const sameSavedAccount = previous.auth === 'signedIn' && previous.email === account.email && previous.plan === account.plan;
+      const migrate = !previous.workspaceId && (sameSavedAccount || justSignedIn) && bound === accountKey(response, true);
+      if ((!bound && previous.workspaceId && previous.workspaceId !== workspaceId(response)) || (bound && bound !== identity && !migrate)) {
+        this.store.invalidate(id);
+        if (justSignedIn) await server.request('account/logout').catch(() => {});
+        throw new Error('ACCOUNT_MISMATCH');
+      }
+      if (identity !== bound) this.store.bindIdentity(id, identity, bound);
+    }
+    if (account.auth === 'signedOut' && ['signedIn', 'reauth'].includes(previous.auth)) {
+      account.auth = 'reauth';
+      if (previous.auth === 'signedIn') {
+        this.store.log('authRequired');
+        if (this.store.readSetting('noticeAuth')) this.system.notify('authRequired');
+      }
+    }
+    this.store.applyAccount(id, account, Date.now(), workspaceId(response));
+    return account.auth;
+  }
+
+  async signIn(id) {
+    return this.loginOperation(() => this.rpc(id, async (server) => {
+      if (this.canceled) return;
+      const attempts = new Set(this.store.readSetting('loginAttempts') ?? []);
+      attempts.add(id);
+      this.store.setting('loginAttempts', [...attempts]);
+      this.store.invalidate(id);
+      if (!await this.browserLogin(server, id, 'profile')) return;
+      if (await this.checkLogin(server, id, true) !== 'signedIn') throw new Error('LOGIN_UNCONFIRMED');
+      this.store.log('loginCompleted');
+    }, false, { requiredWorkspace: this.store.profile(id).workspaceId }));
+  }
+
+  loginOperation(callback) {
+    return this.exclusive('login', async () => {
+      this.canceled = false;
+      try { return await callback(); }
+      finally {
+        this.cancelLogin = null;
+        this.login = null;
+      }
+    });
+  }
+
+  async browserLogin(server, id, target) {
+    if (this.canceled) return false;
+    this.login = { profile: id, stage: 'starting', target };
+    this.change();
+    const events = new Map();
+    let complete;
+    const completed = new Promise((resolve) => { complete = resolve; });
+    server.once('closed', () => complete(null));
+    let loginId;
+    server.on('login', (event) => {
+      if (typeof event?.loginId !== 'string') return;
+      if (loginId === event.loginId) complete(event.success === true);
+      else if (events.size < 8) events.set(event.loginId, event.success === true);
+    });
+    const result = await server.request('account/login/start', { type: 'chatgpt' });
+    if (result?.type !== 'chatgpt' || typeof result.loginId !== 'string' || !allowedLoginUrl(result.authUrl)) {
+      throw new Error('LOGIN_RESPONSE_INVALID');
+    }
+    loginId = result.loginId;
+    this.cancelLogin = () => complete(null);
+    if (this.canceled) complete(null);
+    else {
+      this.login.stage = 'browser';
+      this.change();
+      await this.system.openLogin(result.authUrl);
+      if (events.has(loginId)) complete(events.get(loginId));
+    }
+    const timer = setTimeout(() => complete(null), 240000);
+    let success;
+    try { success = await completed; } finally { clearTimeout(timer); }
+    if (success === null) {
+      await server.request('account/login/cancel', { loginId }, 3000).catch(() => {});
+      if (!this.canceled) throw new Error('LOGIN_TIMEOUT');
+      this.store.log('loginCanceled');
+      return false;
+    }
+    if (!success) throw new Error('LOGIN_FAILED');
+    return true;
+  }
+
+  async requireSharedClientsClosed(ignorePid) {
+    const running = await scanProcesses(ignorePid);
+    const clients = Object.keys(adapters);
+    if (clients.some((key) => running[key] == null)) throw new Error('SHARED_PROCESS_SCAN_FAILED');
+    const blockingClients = clients.filter((key) => running[key]);
+    if (blockingClients.length) throw Object.assign(new Error('SHARED_CLIENTS_RUNNING'), { blockingClients });
+  }
+
+  async closeCodexClients() {
+    if (!await this.system.confirmCloseClients()) return false;
+    this.running = await this.system.closeCodexClients();
+    const clients = Object.keys(adapters);
+    if (clients.some((key) => this.running[key] == null)) throw new Error('SHARED_PROCESS_SCAN_FAILED');
+    const blockingClients = clients.filter((key) => this.running[key]);
+    if (blockingClients.length) throw Object.assign(new Error('CLOSE_CLIENTS_INCOMPLETE'), { blockingClients });
+    return true;
+  }
+
+  async workspaceSession(server, current, profile, expected) {
+    if (!current?.userId || accountKey({ ...current, workspaceRouting: { chatgptAccountId: profile.workspaceId } }) !== expected) return null;
+    try {
+      const list = await server.request('accountSession/list', { refreshWorkspaceMetadata: true });
+      const session = list.sessions?.find((item) => item.isActive && item.sessionId && item.sessionId === list.activeSessionId && item.userId === current.userId);
+      return session?.workspaces?.some((item) => item.accountId === profile.workspaceId) ? session.sessionId : null;
+    } catch (error) {
+      if (error.message !== 'CODEX_REQUEST_FAILED') throw error;
+      return null;
+    }
+  }
+
+  async selectWorkspace(server, sessionId, profile, expected) {
+    if (!sessionId) return false;
+    try {
+      await this.requireSharedClientsClosed(server.pid);
+      await server.request('accountSession/switch', {
+        sessionId, accountId: profile.workspaceId, allowBrowserLogin: false,
+      });
+    } catch (error) {
+      if (error.message !== 'CODEX_REQUEST_FAILED') throw error;
+      // Membership lookup or a workspace needing SSO can require browser sign-in.
+    }
+    return accountKey(await server.request('account/read', { refreshToken: false })) === expected;
+  }
+
+  async saveKeyringSetting(server, home, settings) {
+    try {
+      const result = await server.request('config/value/write', {
+        keyPath: 'cli_auth_credentials_store', value: 'keyring',
+        mergeStrategy: 'replace', expectedVersion: settings.version,
+      });
+      if (result?.status !== 'ok' || !(await cli.sharedStoreConfig(server, home)).keyring) throw new Error('SHARED_CONFIG_SAVE_FAILED');
+    } catch { throw new Error('SHARED_CONFIG_SAVE_FAILED'); }
+  }
+
+  async applySharedLogin(id, { allowBrowser = false, afterVerified } = {}) {
+    return this.loginOperation(async () => {
+      await this.rpc(id, async (server) => {
+        if (await this.checkLogin(server, id) !== 'signedIn') throw new Error('LOGIN_REQUIRED');
+      }, true);
+      const profile = this.store.profile(id);
+      const expected = this.store.identity(id);
+      const home = await cli.sharedCliHome(this.root);
+      const applied = await this.withServer(home, async (server) => {
+        const settings = await cli.sharedStoreConfig(server, home);
+        const readAccount = () => server.request('account/read', { refreshToken: false });
+        const current = await readAccount();
+        const matches = accountKey(current) === expected;
+        if (matches && settings.keyring) return 'keyring';
+        if (!settings.keyring && !matches) {
+          const configuredMatch = await this.withServer(home, async (configured) => {
+            await cli.sharedStoreConfig(configured, home, false);
+            return accountKey(await configured.request('account/read', { refreshToken: false })) === expected;
+          }, { shared: true, useConfiguredStore: true });
+          if (configuredMatch) return 'configured';
+        }
+        const sessionId = matches ? null : await this.workspaceSession(server, current, profile, expected);
+        if (!matches && !sessionId && !allowBrowser) throw new Error('SHARED_BROWSER_REQUIRED');
+        await this.requireSharedClientsClosed(server.pid);
+        if (this.canceled || !await this.system.confirmShared(profile, !settings.keyring, !matches && !sessionId) || this.canceled) return false;
+        this.standardUsage = null;
+        if (!matches && !await this.selectWorkspace(server, sessionId, profile, expected)) {
+          if (!allowBrowser) throw new Error('SHARED_BROWSER_REQUIRED');
+          await this.requireSharedClientsClosed(server.pid);
+          if (!await this.browserLogin(server, id, 'shared')) return false;
+          const signedIn = await readAccount();
+          if (accountKey(signedIn) !== expected) {
+            const signedInSession = await this.workspaceSession(server, signedIn, profile, expected);
+            if (!await this.selectWorkspace(server, signedInSession, profile, expected)) throw new Error('SHARED_ACCOUNT_MISMATCH');
+          }
+        }
+        if (!settings.keyring) {
+          await this.requireSharedClientsClosed(server.pid);
+          await cli.sharedCliHome(this.root);
+          await this.saveKeyringSetting(server, home, settings);
+        }
+        return 'keyring';
+      }, { shared: true });
+      if (!applied) return false;
+      await this.withServer(home, async (server) => {
+        const settings = await cli.sharedStoreConfig(server, home, applied === 'keyring');
+        const account = await server.request('account/read', { refreshToken: false });
+        if ((applied === 'keyring' && !settings.keyring) || accountKey(account) !== expected) {
+          throw new Error('SHARED_ACCOUNT_MISMATCH');
+        }
+      }, { shared: true, useConfiguredStore: true });
+      this.store.log('sharedLoginCompleted');
+      await this.refresh(id);
+      await this.refreshStandard().catch((error) => { this.standardUsage = { status: 'error', error: refreshError(error) }; });
+      if (afterVerified) {
+        if (this.canceled) return false;
+        try { await afterVerified(); }
+        catch { throw new Error('OPEN_FAILED'); }
+        this.store.log('clientOpened');
+      }
+      return true;
+    });
+  }
+
+  async openProfileIde(id) {
+    const { detected, bin, extension } = this.clients.ide ?? {};
+    if (!detected || !extension) throw new Error('IDE_PROFILE_UNSUPPORTED');
+    this.store.profile(id);
+    const home = await profileHome(this.root, id);
+    await this.withServer(home, async (server) => {
+      if (await this.checkLogin(server, id) !== 'signedIn') throw new Error('LOGIN_REQUIRED');
+      const settings = await cli.sharedStoreConfig(server, home);
+      if (!settings.keyring) await this.saveKeyringSetting(server, home, settings);
+    });
+    await profileHome(this.root, id);
+    const expected = this.store.identity(id);
+    await this.withServer(home, async (server) => {
+      if (!(await cli.sharedStoreConfig(server, home)).keyring ||
+          accountKey(await server.request('account/read', { refreshToken: false })) !== expected) throw new Error('ACCOUNT_MISMATCH');
+    }, { useConfiguredStore: true });
+    const { ide: running } = await scanProcesses();
+    if (running == null) throw new Error('SHARED_PROCESS_SCAN_FAILED');
+    if (running) throw new Error('IDE_ALREADY_RUNNING');
+    try { await ide.open(bin, { home }); }
+    catch { throw new Error('OPEN_FAILED'); }
+    this.store.log('clientOpened');
+    return true;
+  }
+
+  async openProfileDesktop(id, allowBrowser) {
+    const client = this.clients.desktop;
+    if (!client?.detected) throw new Error('CLIENT_MISSING');
+    const home = await cli.sharedCliHome(this.root);
+    if (path.relative(home, path.join(homedir(), '.codex')) !== '') throw new Error('DESKTOP_HOME_MISMATCH');
+    if ((await scanProcesses()).desktop !== false) throw new Error('DESKTOP_ALREADY_RUNNING');
+    return this.applySharedLogin(id, { allowBrowser, afterVerified: () => desktop.open(client.appId) });
+  }
+
+  async refreshStandard() {
+    this.sessionUsage = [];
+    const home = await cli.sharedCliHome(this.root, false);
+    this.sessionUsage = await recentSessionUsage(home).catch(() => []);
+    await this.withServer(home, async (server) => {
+      await cli.sharedStoreConfig(server, home, false);
+      const account = await server.request('account/read', { refreshToken: false });
+      const view = accountView(account);
+      if (view.auth !== 'signedIn') {
+        this.standardUsage = { status: 'signedOut' };
+        return;
+      }
+      const identity = accountKey(account);
+      const reading = await readUsage(server, identity);
+      this.standardUsage = { status: 'ready', ...view, identity, workspaceId: workspaceId(account), ...reading };
+    }, { shared: true, useConfiguredStore: true });
+  }
+
+  async refresh(id, automatic = false) {
+    const ids = id ? [this.store.profile(id).id] : this.store.profiles.map((profile) => profile.id);
+    if (ids.length) void this.bin;
+    this.monitoringStopped = false;
+    let errors = 0;
+    let updated = 0;
+    if (!id) {
+      try {
+        await this.refreshStandard();
+        if (this.standardUsage?.status === 'ready') updated++;
+      } catch (error) {
+        this.standardUsage = { status: 'error', error: refreshError(error) };
+        errors++;
+      }
+    }
+    for (const profile of ids) {
+      if (automatic && this.monitoringStopped) break;
+      const retry = this.retries.get(profile);
+      if (automatic && retry && Date.now() < retry.until) continue;
+      try {
+        await this.rpc(profile, async (server) => {
+          if (await this.checkLogin(server, profile) !== 'signedIn') return;
+          const reading = await readUsage(server, this.store.identity(profile));
+          const notice = this.store.usage(profile, reading.windows, reading.updated, reading.evidence);
+          updated++;
+          const setting = { limitNear: 'noticeNear', limitReached: 'noticeReached', limitRenewed: 'noticeReset' }[notice];
+          if (setting && this.store.readSetting(setting)) this.system.notify(notice);
+        }, true);
+        this.retries.set(profile, { until: Date.now() + 60000, failures: 0 });
+      } catch (error) {
+        if (error.message === 'USAGE_OWNER_MISMATCH') this.store.clearUsage(profile);
+        errors++;
+        const failures = (retry?.failures ?? 0) + 1;
+        this.retries.set(profile, { until: Date.now() + Math.min(3600000, 60000 * 2 ** Math.min(failures, 6)), failures });
+        this.store.error(profile, refreshError(error));
+      }
+    }
+    if (updated) {
+      this.lastSync = Date.now();
+      this.store.setting('lastSync', this.lastSync);
+    }
+    if (updated || errors) this.store.log(errors ? 'syncFailed' : 'synced');
+    return { updated, errors };
+  }
+
+  async snapshotSessions(id, more) {
+    this.store.profile(id);
+    const previous = this.sessions.get(id);
+    if (more && !previous?.next) return this.sessionList(id);
+    await this.rpc(id, async (server) => {
+      const result = await server.request('thread/list', {
+        limit: 25, sortKey: 'updated_at', sortDirection: 'desc', modelProviders: [], currentAccountOnly: true,
+        sourceKinds: ['cli', 'vscode', 'exec', 'appServer'],
+        ...(more ? { cursor: previous.next } : {}),
+      });
+      if (!Array.isArray(result?.data)) throw new Error('CODEX_REQUEST_FAILED');
+      const moreItems = sessionView(result);
+      const combined = more ? [...previous.items, ...moreItems] : moreItems;
+      const items = [...new Map(combined.map((item) => [item.id, item])).values()];
+      const next = typeof result?.nextCursor === 'string' && result.nextCursor.length <= 8192
+        && (!more || previous.next !== result.nextCursor) ? result.nextCursor : null;
+      this.sessions.set(id, { items, next });
+    }, true);
+    return this.sessionList(id);
+  }
+
+  sessionList(id) {
+    const favorites = this.store.favorites(id);
+    const { items = [], next = null } = this.sessions.get(id) ?? {};
+    return { items: items.map(({ resumeId, ...item }) => ({ ...item, canResume: !!resumeId, favorite: favorites.has(item.id) })), more: !!next };
+  }
+
+  async shareSession(id, target, thread) {
+    if (id === target || !identifier.test(thread)) throw new Error('INVALID_INPUT');
+    if (this.store.profile(target).auth !== 'signedIn') throw new Error('LOGIN_REQUIRED');
+    const session = this.sessions.get(id)?.items.find((item) => item.id === thread);
+    if (!session) throw new Error('SESSION_MISSING');
+    const { text, truncated } = await this.rpc(id, async (server) => {
+      if (await this.checkLogin(server, id) !== 'signedIn') throw new Error('LOGIN_REQUIRED');
+      const page = await server.request('thread/turns/list', {
+        threadId: session.id, limit: 12, sortDirection: 'desc', itemsView: 'summary',
+      });
+      return sessionContext(page, this.store.readSetting('language') === 'pl');
+    }, true);
+    await this.openCliSession(target, session.cwd);
+    this.system.copyText(text);
+    return { truncated };
+  }
+
+  async openClient(key, id, thread) {
+    if (!Object.hasOwn(adapters, key)) throw new Error('INVALID_INPUT');
+    const item = this.clients[key];
+    if (!item?.detected) throw new Error('CLIENT_MISSING');
+    if (key !== 'cli') return adapters[key].open(item.bin ?? item.appId);
+    const profile = id ?? this.store.cliProfile;
+    void this.bin;
+    this.store.profile(profile);
+    if (thread !== undefined && this.store.pid(profile)) throw new Error('SESSION_ACTIVE');
+    let cwd, resumeId;
+    if (thread !== undefined) {
+      if (typeof thread !== 'string' || !identifier.test(thread)) throw new Error('INVALID_INPUT');
+      const item = this.sessions.get(profile)?.items.find((item) => item.id === thread);
+      if (!item?.resumeId) throw new Error('SESSION_MISSING');
+      if (item.status === 'active') throw new Error('SESSION_ACTIVE');
+      ({ cwd, resumeId } = item);
+    } else cwd = await this.system.chooseDirectory();
+    if (!cwd) return false;
+    return this.openCliSession(profile, cwd, resumeId);
+  }
+
+  async openCliSession(profile, cwd, resumeId) {
+    const bin = this.bin;
+    const project = await plainPath(await realpath(cwd), true);
+    await this.rpc(profile, async (server) => {
+      if (await this.checkLogin(server, profile) !== 'signedIn') throw new Error('LOGIN_REQUIRED');
+    }, !resumeId);
+    const home = await profileHome(this.root, profile);
+    const pid = await adapters.cli.open(bin, home, await plainPath(project, true), resumeId);
+    this.store.lease(profile, pid);
+    this.store.log(resumeId ? 'sessionResumed' : 'clientOpened');
+    return true;
+  }
+
+  startMonitoring() {
+    this.timer = setInterval(() => {
+      const now = Date.now();
+      const settings = this.store.settings;
+      if (this.busy || this.demo || !settings.monitoring || now < this.nextCycle) return;
+      this.store.prune();
+      this.nextCycle = now + settings.frequency * 1000;
+      this.exclusive('refresh', () => this.refresh(null, true)).catch(() => {});
+    }, 15000);
+    this.timer.unref();
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    for (const server of this.servers) server.close();
+  }
+
+  async run(action, data = {}) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('INVALID_INPUT');
+    const values = Object.values(data);
+    if (values.length > 10 || values.some((item) => item !== undefined &&
+      !['string', 'number', 'boolean'].includes(typeof item) || typeof item === 'string' && item.length > 1024)) {
+      throw new Error('INVALID_INPUT');
+    }
+    const { id, target, key, value, thread } = data;
+    if (action === 'snapshot') return this.view();
+    if (action === 'setDemo') {
+      if (typeof value !== 'boolean') throw new Error('INVALID_INPUT');
+      if (this.busy) throw new Error('BUSY');
+      this.demo = value;
+      return;
+    }
+    if (this.demo) throw new Error('BUSY');
+    if (action === 'cancelLogin') {
+      if (this.busy === 'login') { this.canceled = true; this.cancelLogin?.(); }
+      return;
+    }
+    if (action === 'pause') {
+      this.monitoringStopped = true;
+      this.store.setting('monitoring', false);
+      this.store.log('settingsChanged');
+      this.change();
+      return;
+    }
+    const actions = {
+      scan: () => this.scan(),
+      security: async () => {
+        this.security = await this.system.check();
+        this.store.log('securityChecked');
+      },
+      add: () => this.store.add(data),
+      edit: () => this.store.edit(id, data),
+      move: () => this.store.move(id, target),
+      select: async () => {
+        if (this.store.profile(id).auth !== 'signedIn') throw new Error('LOGIN_REQUIRED');
+        this.store.select(id);
+        return true;
+      },
+      assignCli: async () => {
+        if (this.store.readSetting('mode') !== 'independent') throw new Error('INVALID_INPUT');
+        if (id === '') { this.store.setting('cliAssigned', null); return; }
+        this.store.profile(id);
+        if (!this.store.pid(id)) await this.rpc(id, async (server) => {
+          if (await this.checkLogin(server, id) !== 'signedIn') throw new Error('LOGIN_REQUIRED');
+        });
+        this.store.setting('cliAssigned', id);
+        this.store.log('cliAssigned');
+      },
+      remove: async () => {
+        const row = this.store.profile(id);
+        if (this.store.pid(id)) throw new Error('SESSION_ACTIVE');
+        // A profile that has never attempted login has no credential entry.
+        const attempts = this.store.readSetting('loginAttempts') ?? [];
+        if (row.checked || row.auth !== 'unknown' || attempts.includes(id)) {
+          await this.rpc(id, (server) => server.request('account/logout'));
+        }
+        this.store.remove(id);
+        this.store.setting('loginAttempts', attempts.filter((item) => item !== id));
+        this.sessions.delete(id);
+        this.retries.delete(id);
+      },
+      refresh: () => this.refresh(id),
+      open: () => this.openClient(key, id, thread),
+      openProfileIde: () => this.openProfileIde(id),
+      closeCodexClients: () => this.closeCodexClients(),
+      openLocalHistory: async () => {
+        await adapters.cli.openLocalHistory(this.bin);
+        return true;
+      },
+      sessions: () => this.snapshotSessions(id, value === true),
+      shareSession: () => this.shareSession(id, target, thread),
+      folder: async () => {
+        const entry = this.sessions.get(id)?.items.find((item) => item.id === thread);
+        if (!entry) throw new Error('SESSION_MISSING');
+        await this.system.openFolder(await plainPath(await realpath(entry.cwd), true));
+      },
+      copySession: () => {
+        if (!this.sessions.get(id)?.items.some((item) => item.id === thread)) throw new Error('SESSION_MISSING');
+        this.system.copyText(thread);
+      },
+      favorite: () => {
+        if (!this.sessions.get(id)?.items.some((item) => item.id === thread)) throw new Error('SESSION_MISSING');
+        this.store.favorite(id, thread);
+        return this.sessionList(id);
+      },
+      settings: () => {
+        if (!validSetting(key, value)) throw new Error('INVALID_INPUT');
+        if (key === 'startup') this.system.startup(value);
+        this.store.setting(key, value);
+        this.store.log('settingsChanged');
+        this.store.prune();
+        if (key === 'tray') this.system.tray(value);
+      },
+      clear: () => this.store.clear(),
+      export: () => this.system.exportActivity(this.store.activity()),
+    };
+    if (action === 'login') {
+      if (this.busy) throw new Error('BUSY');
+      this.store.profile(id);
+      return this.signIn(id);
+    }
+    if (action === 'sharedLogin') return this.applySharedLogin(id, { allowBrowser: value === true });
+    if (action === 'openProfileDesktop') return this.openProfileDesktop(id, value === true);
+    if (!Object.hasOwn(actions, action)) throw new Error('INVALID_INPUT');
+    return this.exclusive(action, actions[action]);
+  }
+}

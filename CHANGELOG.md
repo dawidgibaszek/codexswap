@@ -1,0 +1,65 @@
+# Dziennik zmian
+
+## 0.1.11 · 27 listopada 2026
+
+- **Otwórz VS Code z tym kontem** uruchamia zwykłe VS Code z zapisanym profilem Codexa i dotychczasowymi ustawieniami edytora.
+- Aktualizacja wspólnego logowania i otwieranie Codex Desktop proponują osobne logowanie w przeglądarce, gdy trzeba autoryzować konto we wspólnym katalogu.
+
+## 0.1.10 · 27 listopada 2026
+
+- **Zamknij wszystkie procesy Codexa** w oknie wyboru konta prosi VS Code o zamknięcie, kończy procesy Codexa i wskazuje ewentualne pozostałe blokady.
+- **Otwórz Codex Desktop** stosuje zweryfikowane wspólne konto przed uruchomieniem klienta.
+
+## 0.1.9 · 27 listopada 2026
+
+- **Kontynuuj na innym koncie** otwiera nową sesję CLI na wybranym profilu i kopiuje ostatnie wiadomości tekstowe z sesji źródłowej.
+- **Otwórz VS Code z tym kontem** stosuje wybrane wspólne logowanie i uruchamia zwykłe VS Code z jego ustawieniami.
+- Komunikat o blokadzie wspólnego logowania wskazuje wykryte procesy. Manager czeka na zakończenie własnego serwera przed sprawdzeniem procesów.
+
+## 0.1.8 · 27 listopada 2026
+
+- **Wybierz konto** zapisuje profil w Managerze także przy otwartych sesjach. Menu uruchomienia oferuje CLI i osobną instancję lokalnego VS Code na tym profilu.
+- **Zaktualizuj wspólne logowanie** ustawia i weryfikuje konto dla kolejnych uruchomień klientów ze wspólnym katalogiem Codexa. Start Desktop z wybranego profilu wymaga potwierdzenia konta w domyślnym katalogu Windows.
+
+## 0.1.7 · 27 listopada 2026
+
+- **Otwórz nową sesję CLI** wyświetla ostatnie sesje profilu z wyszukiwaniem i pozwala rozpocząć od zera w wybranym folderze. Okno zawiera także skrót do historii zwykłego CLI.
+- Przeorganizowano nawigację i karty kont. Główny przycisk uruchamia wybór sesji, a identyfikator workspace jest dostępny w rozwijanych szczegółach.
+
+## 0.1.6 · 27 listopada 2026
+
+- Manager odświeża profile, w których Codex zapisał stan wykrywania czytnika ekranu i tryb piaskownicy Windows. Karty i ekran limitów pokazują przyczynę rozpoznanych błędów odświeżania.
+
+## 0.1.5 · 27 listopada 2026
+
+- Ekran limitów odczytuje konto zwykłego CLI z jego magazynu i pokazuje, czy odpowiada ono któremuś z zarządzanych profili. Pokazuje wykorzystane i pozostałe procenty, osobne pule oraz blokady zgłoszone przez Codexa.
+- Ostatnie wysokie pomiary zapisane przez sesje są widoczne do czasu resetu, z datą pomiaru i przestrzenią przy utworzeniu. Można otworzyć konsolę wybranego profilu bezpośrednio z ekranu limitów.
+- Przy dodawaniu konta można podać identyfikator przestrzeni z `/status`, aby ograniczyć logowanie do właściwej przestrzeni.
+
+## 0.1.4 · 27 listopada 2026
+
+- **Wybierz dla CLI** w trybie globalnym sprawdza rzeczywisty identyfikator przestrzeni w standardowym katalogu Codexa. Nowy proces weryfikuje zapisane logowanie przed oznaczeniem wyboru.
+- **Otwórz nową sesję CLI** uruchamia konsolę w profilu z karty, również gdy otwarte są inne sesje tego profilu.
+- Ręczne odświeżenie pobiera limity przy otwartej konsoli. Manager porównuje tożsamość użytkownika i identyfikator przestrzeni z odczytem limitów. Po aktualizacji usuwa próbki zapisane przed tą weryfikacją.
+
+## 0.1.3 · 27 listopada 2026
+
+- **Ustaw w zwykłym CLI** aktualizuje po potwierdzeniu logowanie używane przy standardowym uruchomieniu Codexa. Przy zmianie konta otwiera oficjalne logowanie, sprawdza konto i przestrzeń roboczą, a w razie potrzeby zapisuje ustawienie systemowego magazynu.
+- Manager wstrzymuje zmianę, jeśli wykrywa uruchomione klienty.
+
+## 0.1.2 · 27 listopada 2026
+
+- Sesje zarządzanego profilu wczytują się automatycznie i są sortowane według ostatniej aktywności. Lista uwzględnia lokalne źródła CLI, IDE, exec i App Server w katalogu profilu.
+- Menu konta otwiera jego ostatnie sesje. Osobny skrót uruchamia oficjalny wybór sesji CLI spoza Managera.
+
+## 0.1.1 · 27 listopada 2026
+
+- Okna limitów pokazują procent pozostały do wykorzystania, zgodnie z Codex `/status`. Dymek podaje również rzeczywisty procent zużycia.
+- Ręczne odświeżenie informuje o profilach pominiętych z powodu otwartej konsoli. Czas synchronizacji zmienia się po pobraniu danych o limitach.
+
+## 0.1.0 · 27 listopada 2026
+
+- Pierwsze wydanie Windows x64 z dziewięcioma ekranami, lokalnym SQLite i demonstracją.
+- Izolowane profile i oficjalny przepływ logowania, limity oraz sesje CLI.
+- Osobne adaptery lokalnej diagnostyki CLI, VS Code i Codex Desktop.
+- Zasobnik, powiadomienia, historia, eksport aktywności i kontrola środowiska aplikacji.

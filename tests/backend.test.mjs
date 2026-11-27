@@ -1,0 +1,659 @@
+import { test } from 'node:test';
+import { EventEmitter } from 'node:events';
+import assert from 'node:assert/strict';
+import { access, mkdtemp, mkdir, readFile, writeFile, symlink, rm, realpath, utimes } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { Store, validSetting } from '../desktop/store.mjs';
+import { AppServer, accountKey, accountView, limitEvidence, sessionContext, sessionView, usageState, windowsView } from '../desktop/protocol.mjs';
+import { allowedLoginUrl, codexEnvironment, profileHome, runFile, uuid } from '../desktop/platform.mjs';
+import { Manager } from '../desktop/service.mjs';
+import { recentSessionUsage } from '../desktop/session-usage.mjs';
+import { detect as detectCli, sharedStoreConfig } from '../desktop/adapters/cli.mjs';
+import { open as openIde } from '../desktop/adapters/ide.mjs';
+
+const profile = { name: 'Workspace', color: 'teal', avatar: 'W' };
+async function temp(t) {
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), 'codex-manager-unit-'));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 80 }));
+  return root;
+}
+
+test('SQLite persists unlimited profiles and orders edits across reopen', async (t) => {
+  const file = path.join(await temp(t), 'manager.sqlite');
+  const db = new Store(file);
+  const ids = Array.from({ length: 10 }, (_, i) => db.add({ ...profile, name: profile.name + i }));
+  db.move(ids[0], ids[9]);
+  db.edit(ids[4], { ...profile, name: 'Renamed' });
+  db.select(ids[2]);
+  db.remove(ids[2]);
+  assert.throws(() => db.profile('../../outside'), /INVALID_INPUT/);
+  assert.throws(() => db.add({ ...profile, name: '\nsecret' }), /INVALID_INPUT/);
+  db.db.close();
+  const reopened = new Store(file);
+  assert.equal(reopened.profiles.length, 9);
+  assert.equal(reopened.profiles.at(-1).id, ids[0]);
+  assert.equal(reopened.profile(ids[4]).name, 'Renamed');
+  assert.equal(reopened.selected, null);
+  assert.ok(reopened.activity().every((e) => !('name' in e) && !('email' in e)));
+  reopened.db.close();
+});
+
+test('failed transaction rolls back metadata before retry', () => {
+  const db = new Store(':memory:');
+  const id = db.add(profile);
+  assert.throws(() => db.transaction(() => { db.select(id); throw new Error('simulated failure'); }));
+  assert.equal(db.selected, null);
+  db.select(id);
+  assert.equal(db.selected, id);
+  db.db.close();
+});
+
+test('usage reports fresh values, deduplicates reached events and recognizes renewal', () => {
+  const db = new Store(':memory:');
+  const id = db.add(profile);
+  const now = Date.now();
+  const window = { key: 'primary', reset: now + 1000000, minutes: 300, used: 100 };
+  assert.equal(db.usage(id, [window], now), 'limitReached');
+  assert.equal(db.usage(id, [window], now + 1000), null);
+  assert.equal(usageState([window], now, now + 1000001), 'stale');
+  assert.equal(db.usage(id, [{ ...window, used: 0 }], now + 2000, { allowed: true }), 'limitRenewed');
+  assert.equal(usageState([window], now, now, { allowed: true }), 'reached');
+  assert.equal(db.activity().filter((e) => e.kind === 'limitReached').length, 1);
+  db.db.close();
+});
+
+test('strict profile isolation blocks redirects and unexpected authentication files', async (t) => {
+  const root = await temp(t);
+  const id = 'ded0ad52-8dae-450a-9df4-6294ddca3f6c';
+  const other = 'fab2ad52-8dae-450a-9df4-6294ddca3f6c';
+  await assert.rejects(profileHome(root, '../outside'), /INVALID_INPUT/);
+  const home = await profileHome(root, id);
+  await writeFile(path.join(home, 'auth.json'), 'synthetic secret');
+  await assert.rejects(profileHome(root, id), /UNEXPECTED_PROFILE_FILE/);
+  const target = await mkdir(path.join(root, 'target'), { recursive: true });
+  await symlink(target, path.join(root, other), process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(profileHome(root, other), /UNSAFE_PATH/);
+});
+
+test('Windows CLI preferences allow refresh and extra profile settings produce a specific error', async (t) => {
+  const root = await temp(t);
+  const store = new Store(':memory:');
+  t.after(() => store.db.close());
+  const manager = new Manager(store, root, {});
+  manager.clients.cli = { supported: true, bin: 'fixture' };
+  const id = store.add(profile);
+  const file = path.join(await profileHome(root, id), 'config.toml');
+  const account = { account: { type: 'chatgpt', email: 'user@example.com', planType: 'team' },
+    workspaceRouting: { chatgptAccountId: 'test-workspace' } };
+  let calls = 0;
+  manager.withServer = async (_home, fn) => {
+    calls++;
+    return fn({ request: async (method) => method === 'account/read' ? account : {
+      accountId: 'test-workspace', rateLimits: { primary: { usedPercent: 12, windowDurationMins: 300 } },
+    } });
+  };
+  for (const sandbox of ['unelevated', 'elevated']) {
+    await writeFile(file, '[tui]\nscreen_reader_detection_done = true\n[windows]\nsandbox = "' + sandbox + '"\n');
+    assert.deepEqual(await manager.refresh(id), { updated: 1, errors: 0 });
+  }
+  for (const config of ['[windows]\nsandbox="custom"', '[tui]\nscreen_reader_detection_done="true"',
+    '[windows]\nsandbox="elevated"\n[tui.extra]\nx=1', 'chatgpt_base_url="https://example.invalid"', '[tui']) {
+    await writeFile(file, config);
+    assert.deepEqual(await manager.refresh(id), { updated: 0, errors: 1 });
+    assert.equal(store.profile(id).error, 'PROFILE_CONFIG_UNSUPPORTED');
+    assert.equal(store.profiles[0].state, 'stale');
+  }
+  assert.equal(calls, 2);
+  await writeFile(file, '# Written by Codex\nwindows.sandbox = "elevated"\n');
+  assert.deepEqual(await manager.refresh(id), { updated: 1, errors: 0 });
+  assert.equal(store.profile(id).error, null);
+});
+
+test('window percentages and account or model restrictions remain distinct', () => {
+  const response = { ordinaryUsageAllowed: true, rateLimitsByLimitId: {
+    codex: { primary: { usedPercent: 0, windowDurationMins: 300 } },
+    premium: { primary: { usedPercent: 100, windowDurationMins: 300 }, spendControlReached: true },
+  } };
+  const windows = windowsView(response);
+  const evidence = limitEvidence(response);
+  const now = Date.now();
+  assert.deepEqual(windows.map((w) => [w.key, w.used, w.scope]), [['primary', 0, undefined], ['premium:primary', 100, 'premium']]);
+  assert.deepEqual(evidence.blockedScopes, ['premium']);
+  assert.equal(usageState(windows, now, now, evidence), 'available');
+  assert.equal(usageState(windows, now, now, { ...evidence, allowed: false }), 'reached');
+  response.rateLimitsByLimitId.codex.spendControlReached = true;
+  assert.equal(usageState(windows, now, now, limitEvidence(response)), 'reached');
+  assert.deepEqual(windowsView({ rateLimits: { primary: {} } }), []);
+});
+
+test('session readings preserve the earlier high window and discard expired or superseded readings', async (t) => {
+  const root = await temp(t);
+  const now = new Date('2026-11-27T14:00:00Z').getTime();
+  const directory = path.join(root, 'sessions', '2026', '11', '27');
+  await mkdir(directory, { recursive: true });
+  const id = 'aaefad52-8dae-450a-9df4-6294ddca3f6c';
+  const workspace = 'ded0ad52-8dae-450a-9df4-6294ddca3f6c';
+  const epoch = now / 1000;
+  const quota = (used, reset) => ({ timestamp: new Date(now - 120000).toISOString(), type: 'event_msg',
+    payload: { type: 'token_count', rate_limits: { limit_id: 'codex', primary: { window_minutes: 300, used_percent: used, resets_at: reset } } } });
+  const rows = [{ type: 'session_meta', payload: { id, creator_account_id: workspace } }, quota(99, epoch + 600),
+    quota(88, epoch + 1200), quota(12, epoch + 1200), quota(100, epoch - 5), { ...quota(100, epoch + 1234), type: 'response_item' }];
+  await writeFile(path.join(directory, 'rollout-2026-11-27T12-00-00-' + id + '.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const readings = await recentSessionUsage(root, now);
+  assert.deepEqual(readings.map((r) => [r.used, r.session, r.workspace, r.reset]), [[99, id, workspace, (epoch + 600) * 1000]]);
+});
+
+test('a workspace requested at enrollment cannot silently bind a different one', async () => {
+  const db = new Store(':memory:');
+  try {
+    const workspaceId = 'ded0ad52-8dae-450a-9df4-6294ddca3f6c';
+    const id = db.add({ ...profile, workspaceId });
+    const manager = new Manager(db, '', {});
+    const account = { account: { type: 'chatgpt', email: 'a@example.com', planType: 'plus' }, userId: 'user',
+      workspaceRouting: { chatgptAccountId: 'other' } };
+    const server = { request: async () => account };
+    await assert.rejects(manager.checkLogin(server, id, true), /ACCOUNT_MISMATCH/);
+    assert.equal(db.identity(id), null);
+    assert.equal(db.profile(id).workspaceId, workspaceId);
+    account.workspaceRouting.chatgptAccountId = workspaceId;
+    assert.equal(await manager.checkLogin(server, id, true), 'signedIn');
+  } finally { db.db.close(); }
+});
+
+test('global refresh tracks the standard login separately from another member of the same workspace', async (t) => {
+  const root = await temp(t);
+  const original = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = root;
+  const store = new Store(':memory:');
+  try {
+    const id = store.add(profile);
+    const manager = new Manager(store, path.join(root, 'profiles'), { notify() {} });
+    manager.clients.cli = { supported: true, bin: 'fixture' };
+    let standardUser = 'external';
+    const server = (user, used) => ({ request: async (method) => {
+      if (method === 'config/read') return { config: { cli_auth_credentials_store: 'file', chatgpt_base_url: 'https://chatgpt.com/backend-api/' },
+        layers: [{ name: { type: 'user', file: path.join(root, 'config.toml') }, version: 'test', config: {} }] };
+      if (method === 'account/read') return { userId: user, account: { type: 'chatgpt', email: user + '@example.com', planType: 'team' },
+        workspaceRouting: { chatgptAccountId: 'shared-workspace' } };
+      if (method === 'account/rateLimits/read') return { accountId: 'shared-workspace', rateLimits: { primary: { usedPercent: used, windowDurationMins: 300 } } };
+      assert.fail(method);
+    } });
+    manager.withServer = async (home, fn, opts) => {
+      assert.equal(opts.useConfiguredStore, true);
+      assert.equal(home, root);
+      return fn(server(standardUser, 100));
+    };
+    manager.rpc = async (_id, fn) => fn(server('managed', 0));
+    assert.deepEqual(await manager.run('refresh'), { updated: 2, errors: 0 });
+    const reading = manager.view().standardUsage;
+    assert.equal(reading.profileId, null);
+    assert.equal(reading.state, 'reached');
+    assert.equal(reading.windows[0].used, 100);
+    assert.equal(store.profiles[0].windows[0].used, 0);
+    standardUser = 'managed';
+    await manager.run('refresh');
+    assert.equal(manager.view().standardUsage.profileId, id);
+    manager.withServer = async () => { throw new Error('offline'); };
+    await manager.run('refresh');
+    assert.deepEqual(manager.view().standardUsage, { status: 'error', error: 'USAGE_UNAVAILABLE' });
+  } finally {
+    if (original === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = original;
+    store.db.close();
+  }
+});
+
+test('OAuth targets and environment are bounded', () => {
+  assert.equal(allowedLoginUrl('https://auth.openai.com/authorize?state=mock'), true);
+  for (const invalid of ['http://auth.openai.com', 'https://auth.openai.com.evil.invalid', 'https://chatgpt.com:9000', 'https://evil@chatgpt.com', 'https://auth.openai.com\\foo', 'file:///temp/secret']) {
+    assert.equal(allowedLoginUrl(invalid), false);
+  }
+  assert.deepEqual(Object.keys(codexEnvironment('fixture')).filter((key) => /OPENAI|OTEL|CODEX|TOKEN/i.test(key)), ['CODEX_HOME']);
+  assert.equal(validSetting('__proto__', true), false);
+  assert.equal(validSetting('frequency', 1), false);
+});
+
+test('protocol projection excludes supplied secrets and rejects invalid sessions and windows', () => {
+  assert.deepEqual(accountView({ account: { type: 'chatgpt', email: 'demo@example.com', planType: 'plus', token: 'synthetic' } }),
+    { auth: 'signedIn', email: 'demo@example.com', plan: 'plus' });
+  assert.deepEqual(windowsView({ rateLimits: { primary: { usedPercent: 102 } } }), []);
+  assert.deepEqual(sessionView({ data: [{ id: '--help', cwd: 'C:/test', updatedAt: 100 }] }), []);
+  assert.deepEqual(sessionView({ data: [{ id: 'ded0ad52-8dae-450a-9df4-6294ddca3f6c', cwd: 'C:/test', updatedAt: 100, preview: 'synthetic' }] }),
+    [{ id: 'ded0ad52-8dae-450a-9df4-6294ddca3f6c', resumeId: 'ded0ad52-8dae-450a-9df4-6294ddca3f6c', cwd: 'C:/test', updatedAt: 100000, status: 'unknown' }]);
+});
+
+test('session context includes recent chat text in chronological order', () => {
+  const oldest = { type: 'userMessage', content: [{ type: 'text', text: 'First\r\nquestion' }, { type: 'image', url: 'image-data' }] };
+  const latest = { type: 'agentMessage', text: '\x1bAnswer' };
+  const page = { nextCursor: 'older', data: [
+    { items: [latest] },
+    { items: [oldest, { type: 'commandExecution', aggregatedOutput: 'tool-data' }] },
+  ] };
+  const context = sessionContext(page, false);
+  assert.equal(context.truncated, true);
+  assert.ok(context.text.endsWith('User:\nFirst\nquestion\n\nCodex:\nAnswer'));
+  assert.doesNotMatch(context.text, /image-data|tool-data|\x1b/);
+  assert.throws(() => sessionContext({ data: [{ items: [{ type: 'reasoning' }] }] }, false), /SESSION_CONTEXT_EMPTY/);
+  const long = sessionContext({ data: [{ items: [{ type: 'agentMessage', text: 'x'.repeat(25000) + 'end' }] }] }, true);
+  assert.equal(long.truncated, true);
+  assert.ok(long.text.length < 24200 && long.text.endsWith('end'));
+});
+
+test('mock app-server handles handshake, sanitized failures and timeouts', async (t) => {
+  const home = await temp(t);
+  await writeFile(path.join(home, 'app-server'), `
+    const readline = require('node:readline');
+    readline.createInterface({input:process.stdin}).on('line', (line) => {
+      const req = JSON.parse(line);
+      if (req.method === 'initialize') console.log(JSON.stringify({id:req.id,result:{}}));
+      if (req.method === 'account/read') console.log(JSON.stringify({id:req.id,result:{account:null}}));
+      if (req.method === 'failure') console.log(JSON.stringify({id:req.id,error:{message:'synthetic secret'}}));
+    });
+  `);
+  const server = new AppServer(process.execPath, home);
+  try {
+    await server.init();
+    assert.equal(accountView(await server.request('account/read')).auth, 'signedOut');
+    await assert.rejects(server.request('failure'), { message: 'CODEX_REQUEST_FAILED' });
+    await assert.rejects(server.request('timeout', undefined, 30), { message: 'CODEX_TIMEOUT' });
+  } finally { await server.close(); }
+  assert.throws(() => process.kill(server.pid, 0), { code: 'ESRCH' });
+});
+
+test('manager rejects undeclared commands and protects an active CLI profile', async () => {
+  const db = new Store(':memory:');
+  const manager = new Manager(db, '', {});
+  await assert.rejects(manager.run('constructor'), /INVALID_INPUT/);
+  await assert.rejects(manager.run('open', { key: '__proto__' }), /INVALID_INPUT/);
+  const id = await manager.run('add', profile);
+  assert.match(id, uuid);
+  db.lease(id, process.pid);
+  await assert.rejects(manager.run('login', { id }), /SESSION_ACTIVE/);
+  await assert.rejects(manager.run('remove', { id }), /SESSION_ACTIVE/);
+  assert.equal(db.profile(id).name, profile.name);
+  db.db.close();
+});
+
+test('closing Codex processes requires confirmation and reports remaining clients', async (t) => {
+  const store = new Store(':memory:');
+  t.after(() => store.db.close());
+  let confirmed = false;
+  let calls = 0;
+  let running = { cli: false, ide: true, desktop: false };
+  const manager = new Manager(store, '', {
+    confirmCloseClients: async () => confirmed,
+    closeCodexClients: async () => {
+      calls++;
+      assert.equal(manager.busy, 'closeCodexClients');
+      return running;
+    },
+  });
+  assert.equal(await manager.run('closeCodexClients'), false);
+  assert.equal(calls, 0);
+  confirmed = true;
+  await assert.rejects(manager.run('closeCodexClients'), { message: 'CLOSE_CLIENTS_INCOMPLETE', blockingClients: ['ide'] });
+  assert.equal(manager.view().clients.find(({ key }) => key === 'ide').running, true);
+  running = { cli: false, ide: false, desktop: false };
+  assert.equal(await manager.run('closeCodexClients'), true);
+  assert.equal(manager.view().clients.find(({ key }) => key === 'ide').running, false);
+  running = { cli: null, ide: null, desktop: null };
+  await assert.rejects(manager.run('closeCodexClients'), /SHARED_PROCESS_SCAN_FAILED/);
+  assert.equal(calls, 3);
+});
+
+test('a previously verified profile cannot resume under another workspace', async () => {
+  const db = new Store(':memory:');
+  const manager = new Manager(db, '', {});
+  const id = db.add(profile);
+  const initial = { account: { type: 'chatgpt', email: 'test@example.com', planType: 'plus' }, userId: 'fixture',
+    workspaceRouting: { chatgptAccountId: 'workspace-initial' } };
+  const other = { ...initial, workspaceRouting: { chatgptAccountId: 'workspace-other' } };
+  assert.notEqual(accountKey(initial), accountKey(other));
+  const methods = [];
+  assert.equal(await manager.checkLogin({ request: async () => initial }, id), 'signedIn');
+  await assert.rejects(manager.checkLogin({ request: async (method) => { methods.push(method); return other; } }, id, true), /ACCOUNT_MISMATCH/);
+  assert.deepEqual(methods, ['account/read', 'account/logout']);
+  assert.equal(db.profile(id).auth, 'unknown');
+  assert.equal(db.identity(id), accountKey(initial));
+  db.db.close();
+});
+
+test('manual refresh reads both windows from an open workspace and rejects a snapshot from its sibling', async () => {
+  const db = new Store(':memory:');
+  const manager = new Manager(db, '', {});
+  manager.clients = { cli: { supported: true, bin: 'fixture' } };
+  const id = db.add(profile);
+  db.lease(id, process.pid);
+  const owner = { account: { type: 'chatgpt', email: 'same@example.com', planType: 'plus' },
+    workspaceRouting: { chatgptAccountId: 'personal' } };
+  let bucketOwner = 'personal';
+  let used = 58;
+  const server = { request: async (method) => method === 'account/read' ? owner : {
+    accountId: bucketOwner, rateLimitsByLimitId: { codex: {
+      primary: { usedPercent: used, windowDurationMins: 300 }, secondary: { usedPercent: 27, windowDurationMins: 10080 },
+    } },
+  } };
+  manager.rpc = async (profile, fn, allowRunning) => {
+    assert.equal(profile, id);
+    assert.equal(allowRunning, true);
+    return fn(server);
+  };
+  try {
+    assert.deepEqual(await manager.refresh(id), { updated: 1, errors: 0 });
+    assert.deepEqual(db.profiles[0].windows.map((w) => [w.minutes, 100 - w.used]), [[300, 42], [10080, 73]]);
+    used = 63;
+    assert.equal((await manager.refresh(id)).updated, 1);
+    assert.equal(db.profiles[0].windows[0].used, 63);
+    bucketOwner = 'team';
+    assert.equal((await manager.refresh(id)).errors, 1);
+    assert.deepEqual(db.profiles[0].windows, []);
+    assert.equal(db.profiles[0].updated, null);
+  } finally { db.db.close(); }
+});
+
+test('local Codex lists the most recently updated sessions in the correct profile', async (t) => {
+  const installed = await detectCli();
+  if (!installed.supported) return t.skip('Requires supported Codex CLI on Windows.');
+  const root = await temp(t);
+  const db = new Store(':memory:');
+  const handoff = [];
+  const manager = new Manager(db, root, { copyText: (text) => handoff.push(text) });
+  manager.clients = { cli: installed };
+  const id = db.add(profile);
+  const emptyId = db.add({ ...profile, name: 'Other account' });
+  const directory = path.join(root, id, 'sessions', '2026', '01', '01');
+  await mkdir(directory, { recursive: true });
+  const older = 'ded0ad52-8dae-450a-9df4-6294ddca3f6c';
+  const newer = 'fab2ad52-8dae-450a-9df4-6294ddca3f6c';
+  try {
+    for (const [thread, created, updated, source, provider] of [
+      [older, '10', '15', 'exec', 'fixture-provider'],
+      [newer, '11', '12', 'cli', 'openai'],
+    ]) {
+      const timestamp = '2026-01-01T' + created + ':00:00Z';
+      const file = path.join(directory, 'rollout-2026-01-01T' + created + '-00-00-' + thread + '.jsonl');
+      const data = [
+        { timestamp, type: 'session_meta', payload: { id: thread, session_id: thread, timestamp, cwd: root,
+          source, model_provider: provider, originator: 'codex', cli_version: '0.172.0', account_scoped: false } },
+        { timestamp, type: 'response_item', payload: { type: 'message', role: 'user',
+          content: [{ type: 'input_text', text: 'Synthetic turn' }] } },
+        { timestamp, type: 'event_msg', payload: { type: 'user_message', message: 'Synthetic turn', kind: 'plain' } },
+        { timestamp, type: 'event_msg', payload: { type: 'agent_message', message: 'Synthetic response' } },
+      ];
+      await writeFile(file, data.map((item) => JSON.stringify(item)).join('\n') + '\n');
+      const modified = new Date('2026-01-01T' + updated + ':00:00Z');
+      await utimes(file, modified, modified);
+    }
+    const page = await manager.run('sessions', { id });
+    assert.deepEqual(page.items.map(({ id, canResume }) => [id, canResume]), [[older, true], [newer, true]]);
+    assert.deepEqual(await manager.run('sessions', { id: emptyId }), { items: [], more: false });
+    assert.equal(JSON.stringify(page).includes('Synthetic turn'), false);
+    await assert.rejects(manager.run('shareSession', { id, target: emptyId, thread: newer }), /LOGIN_REQUIRED/);
+    db.applyAccount(emptyId, { auth: 'signedIn', email: 'fixture@example.com', plan: 'plus' }, Date.now());
+    manager.checkLogin = async (_server, source) => {
+      assert.equal(source, id);
+      return 'signedIn';
+    };
+    manager.openCliSession = async (...args) => { handoff.push(args); };
+    await assert.rejects(manager.run('shareSession', { id: emptyId, target: emptyId, thread: newer }), /INVALID_INPUT/);
+    await assert.rejects(manager.run('shareSession', { id, target: emptyId, thread: 'ded0ad52-8dae-450a-9df4-000000000000' }), /SESSION_MISSING/);
+    const openCliSession = manager.openCliSession;
+    manager.openCliSession = async () => { throw new Error('ACCOUNT_MISMATCH'); };
+    await assert.rejects(manager.run('shareSession', { id, target: emptyId, thread: newer }), /ACCOUNT_MISMATCH/);
+    assert.deepEqual(handoff, []);
+    manager.openCliSession = openCliSession;
+    assert.deepEqual(await manager.run('shareSession', { id, target: emptyId, thread: newer }), { truncated: false });
+    assert.deepEqual(handoff[0], [emptyId, root]);
+    assert.match(handoff[1], /User:\nSynthetic turn/);
+    assert.match(handoff[1], /Codex:\nSynthetic response/);
+  } finally { db.db.close(); }
+});
+
+test('shared CLI login confirms the target before writing the keyring setting', async (t) => {
+  const root = await temp(t);
+  const home = path.join(root, 'shared');
+  const envHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  const store = new Store(':memory:');
+  const id = store.add(profile);
+  const target = { account: { type: 'chatgpt', email: 'same@example.com', planType: 'team' }, userId: 'same',
+    workspaceRouting: { chatgptAccountId: 'team' } };
+  const previous = { ...target, account: { ...target.account, planType: 'plus' }, workspaceRouting: { chatgptAccountId: 'personal' } };
+  store.bindIdentity(id, accountKey(target, true)); // Binding saved by 0.1.3.
+  store.applyAccount(id, accountView(target), Date.now());
+  const server = new EventEmitter();
+  const calls = [];
+  let browserAccount = previous;
+  let account = previous;
+  let keyring = false;
+  let consent = false;
+  let freshAccount;
+  let memberships = [];
+  let workspaceRequiresBrowser = false;
+  const manager = new Manager(store, path.join(root, 'profiles'), {
+    confirmShared: async (_profile, migration) => { assert.equal(migration, true); return consent; },
+    openLogin: async (url) => {
+      assert.equal(url, 'https://auth.openai.com/authorize');
+      account = browserAccount;
+      server.emit('login', { loginId: 'synthetic', success: true });
+    },
+  });
+  manager.clients = { cli: { supported: true, bin: 'fixture' } };
+  manager.requireSharedClientsClosed = async () => {};
+  manager.rpc = async (_id, callback) => callback({ request: async (method) => method === 'account/read' ? target : {
+    accountId: 'team', rateLimits: { primary: { usedPercent: 0, windowDurationMins: 300 } },
+  } });
+  manager.withServer = async (selectedHome, callback, options) => {
+    assert.equal(selectedHome, home);
+    if (options.useConfiguredStore) {
+      return callback({ request: (method, params) => method === 'account/read' ? freshAccount ?? account : server.request(method, params) });
+    }
+    return callback(server);
+  };
+  server.request = async (method, params) => {
+    calls.push(method);
+    if (method === 'config/read') return {
+      config: { cli_auth_credentials_store: 'keyring', chatgpt_base_url: 'https://chatgpt.com/backend-api/' },
+      layers: [
+        { name: { type: 'sessionFlags' }, config: { cli_auth_credentials_store: 'keyring' } },
+        { name: { type: 'user', file: path.join(home, 'config.toml') }, version: 'fixture-version',
+          config: { cli_auth_credentials_store: keyring ? 'keyring' : 'file' } },
+      ],
+    };
+    if (method === 'account/read') return account;
+    if (method === 'accountSession/list') return { activeSessionId: 'login', sessions: [
+      { isActive: true, sessionId: 'login', userId: 'same', workspaces: memberships.map((accountId) => ({ accountId })) },
+    ] };
+    if (method === 'accountSession/switch') {
+      assert.deepEqual(params, { sessionId: 'login', accountId: 'team', allowBrowserLogin: false });
+      if (workspaceRequiresBrowser) throw new Error('CODEX_REQUEST_FAILED');
+      account = target;
+      return {};
+    }
+    if (method === 'account/login/start') return { type: 'chatgpt', loginId: 'synthetic', authUrl: 'https://auth.openai.com/authorize' };
+    if (method === 'config/value/write') {
+      assert.deepEqual(params, { keyPath: 'cli_auth_credentials_store', value: 'keyring', mergeStrategy: 'replace', expectedVersion: 'fixture-version' });
+      keyring = true;
+      return { status: 'ok' };
+    }
+    throw new Error('Unexpected RPC ' + method);
+  };
+  try {
+    await assert.rejects(manager.run('sharedLogin', { id }), /SHARED_BROWSER_REQUIRED/);
+    assert.equal(calls.includes('account/login/start'), false);
+    assert.equal(calls.includes('config/value/write'), false);
+    assert.equal(await manager.run('sharedLogin', { id, value: true }), false);
+    assert.equal(store.selected, null);
+    calls.length = 0;
+    consent = true;
+    await assert.rejects(manager.run('sharedLogin', { id, value: true }), /SHARED_ACCOUNT_MISMATCH/);
+    assert.equal(calls.includes('config/value/write'), false);
+    browserAccount = target;
+    freshAccount = previous;
+    await assert.rejects(manager.run('sharedLogin', { id, value: true }), /SHARED_ACCOUNT_MISMATCH/);
+    assert.equal(store.selected, null);
+    freshAccount = target;
+    assert.equal(await manager.run('sharedLogin', { id }), true);
+    assert.equal(store.identity(id), accountKey(target));
+    assert.equal(store.selected, null);
+    assert.equal(keyring, true);
+    assert.equal(store.profile(id).workspaceId, 'team');
+    assert.equal(store.activity().filter((entry) => entry.kind === 'sharedLoginCompleted').length, 1);
+    account = previous;
+    memberships = ['personal', 'team'];
+    manager.system.confirmShared = async () => true;
+    calls.length = 0;
+    assert.equal(await manager.run('sharedLogin', { id }), true);
+    assert.ok(calls.includes('accountSession/switch'));
+    assert.equal(calls.includes('account/login/start'), false);
+    account = previous;
+    workspaceRequiresBrowser = true;
+    calls.length = 0;
+    await assert.rejects(manager.run('sharedLogin', { id }), /SHARED_BROWSER_REQUIRED/);
+    assert.ok(calls.includes('accountSession/switch'));
+    assert.equal(calls.includes('account/login/start'), false);
+    calls.length = 0;
+    account = previous;
+    manager.requireSharedClientsClosed = async () => { throw new Error('SHARED_CLIENTS_RUNNING'); };
+    assert.equal(await manager.run('select', { id }), true);
+    assert.equal(store.selected, id);
+    assert.deepEqual(calls, []);
+    await assert.rejects(manager.run('sharedLogin', { id }), /SHARED_CLIENTS_RUNNING/);
+    assert.equal(store.selected, id);
+    assert.deepEqual(calls, ['config/read', 'account/read', 'accountSession/list']);
+    keyring = false;
+    calls.length = 0;
+    // An already matching account in the configured store can be reused as-is.
+    assert.equal(await manager.run('sharedLogin', { id }), true);
+    assert.equal(calls.includes('account/login/start'), false);
+    assert.equal(calls.includes('config/value/write'), false);
+  } finally {
+    store.db.close();
+    if (envHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = envHome;
+  }
+});
+
+test('VS Code opens the isolated profile only after checking saved login', async (t) => {
+  const root = await temp(t);
+  const store = new Store(':memory:');
+  t.after(() => store.db.close());
+  const id = store.add(profile);
+  const home = path.join(root, id);
+  const auth = { account: { type: 'chatgpt', email: 'fixture@example.com', planType: 'plus' }, userId: 'fixture',
+    workspaceRouting: { chatgptAccountId: 'personal' } };
+  const manager = new Manager(store, root, {
+    openLogin: () => assert.fail('VS Code must use the saved profile'),
+    confirmShared: () => assert.fail('VS Code must not change shared login'),
+  });
+  manager.clients.ide = { detected: true, extension: 'fixture', bin: 'fixture' };
+  let wroteKeyring = false;
+  manager.withServer = async (folder, callback, options) => {
+    assert.equal(folder, home);
+    return callback({ request: async (method) => {
+      if (method === 'account/read') return options?.useConfiguredStore ? { ...auth, userId: 'unexpected' } : auth;
+      if (method === 'config/value/write') {
+        wroteKeyring = true;
+        return { status: 'ok' };
+      }
+      assert.equal(method, 'config/read');
+      return {
+        config: { cli_auth_credentials_store: 'keyring', chatgpt_base_url: 'https://chatgpt.com/backend-api/' },
+        layers: [{ name: { type: 'user', file: path.join(home, 'config.toml') }, version: 'fixture-version',
+          config: wroteKeyring ? { cli_auth_credentials_store: 'keyring' } : {} }],
+      };
+    } });
+  };
+  await assert.rejects(manager.run('openProfileIde', { id }), /ACCOUNT_MISMATCH/);
+  assert.equal(wroteKeyring, true);
+});
+
+test('new and resumed Windows consoles receive the chosen private home and arguments', async (t) => {
+  if (process.platform !== 'win32') return t.skip('Windows console integration');
+  const compiler = path.join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe');
+  if (!await access(compiler).then(() => true, () => false)) return t.skip('Requires .NET Framework compiler');
+  const root = await temp(t);
+  const source = path.join(root, 'ConsoleProbe.cs');
+  const bin = path.join(root, 'Console Probe.exe');
+  await writeFile(source, `using System;
+    using System.IO;
+    class ConsoleProbe {
+      static void Main(string[] args) {
+        if (args.Length == 1 && args[0] == "--reuse-window") {
+          File.WriteAllLines(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ide-result"),
+            new[] { Environment.GetEnvironmentVariable("CODEX_HOME"), args[0] });
+          return;
+        }
+        File.WriteAllLines("console-result", new[] { Environment.GetEnvironmentVariable("CODEX_HOME"), args[1], string.Join(" ", args) });
+      }
+    }`);
+  await runFile(compiler, ['/nologo', '/out:' + bin, source], { windowsHide: true });
+  const store = new Store(':memory:');
+  t.after(() => store.db.close());
+  const manager = new Manager(store, root, { chooseDirectory: async () => root });
+  manager.clients.cli = { supported: true, detected: true, bin };
+  const oldProfile = store.add(profile);
+  const chosen = store.add(profile);
+  store.select(chosen);
+  store.lease(oldProfile, process.pid);
+  store.lease(chosen, process.pid);
+  manager.rpc = async (id, callback, allowRunning) => {
+    assert.equal(id, chosen);
+    assert.equal(allowRunning, store.pid(chosen) === process.pid);
+    return callback({ request: async () => ({ account: { type: 'chatgpt', email: 'same@example.com', planType: 'team' },
+      workspaceRouting: { chatgptAccountId: 'team' } }) });
+  };
+  await manager.run('open', { key: 'cli' });
+  const result = path.join(root, 'console-result');
+  let output;
+  for (let i = 0; i < 100 && !output; i++) {
+    await delay(50);
+    output = await readFile(result, 'utf8').catch(() => null);
+  }
+  assert.deepEqual(output?.trim().split(/\r?\n/).slice(0, 2), [path.join(root, chosen), 'cli_auth_credentials_store="keyring"']);
+  assert.equal(store.pid(oldProfile), process.pid);
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM leases WHERE profile=?').get(chosen).n, 2);
+
+  store.db.prepare('DELETE FROM leases WHERE profile=?').run(chosen);
+  const project = path.join(root, 'Resume Project');
+  await mkdir(project);
+  const session = 'ded0ad52-8dae-450a-9df4-6294ddca3f6c';
+  manager.sessions.set(chosen, { items: [{ id: session, resumeId: session, cwd: project, status: 'notLoaded' }] });
+  await assert.rejects(manager.run('open', { key: 'cli', id: oldProfile, thread: session }), /SESSION_ACTIVE/);
+  assert.equal(await manager.run('open', { key: 'cli', id: chosen, thread: session }), true);
+  output = null;
+  for (let i = 0; i < 100 && !output; i++) {
+    await delay(50);
+    output = await readFile(path.join(project, 'console-result'), 'utf8').catch(() => null);
+  }
+  assert.equal(output?.trim().split(/\r?\n/)[0], path.join(root, chosen));
+  assert.ok(output?.trim().endsWith('resume ' + session));
+
+  await openIde(bin, { home: path.join(root, chosen) });
+  output = null;
+  for (let i = 0; i < 100 && !output?.includes('--reuse-window'); i++) {
+    output = await readFile(path.join(root, 'ide-result'), 'utf8').catch(() => null);
+    await delay(50);
+  }
+  assert.deepEqual(output?.split(/\r?\n/).slice(0, 2), [path.join(root, chosen), '--reuse-window']);
+});
+
+test('installed Codex persists the keyring setting in an isolated standard-home fixture', async (t) => {
+  const installed = await detectCli();
+  if (!installed.supported) return t.skip('Requires supported Codex CLI on Windows.');
+  const home = await temp(t);
+  const file = path.join(home, 'config.toml');
+  await writeFile(file, 'cli_auth_credentials_store = "file"\n');
+  const server = new AppServer(installed.bin, home, { shared: true });
+  try {
+    await server.init();
+    const original = await sharedStoreConfig(server, home);
+    assert.equal(original.keyring, false);
+    const status = await server.request('config/value/write', {
+      keyPath: 'cli_auth_credentials_store', value: 'keyring', mergeStrategy: 'replace', expectedVersion: original.version,
+    });
+    assert.equal(status.status, 'ok');
+    assert.equal((await sharedStoreConfig(server, home)).keyring, true);
+  } finally { server.close(); }
+});

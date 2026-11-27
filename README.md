@@ -1,0 +1,61 @@
+<div align="center">
+  <img src="resources/icon.png" width="88" alt="CodexSwap icon">
+  <h1>CodexSwap</h1>
+  <p>A Windows desktop app for switching between Codex profiles, checking usage, and picking up local sessions.</p>
+  <p><strong><a href="https://github.com/dawidgibaszek/codexswap/releases/download/v0.1.11/CodexSwap-Setup-0.1.11-win-x64.exe">Download for Windows x64</a></strong> · <a href="INSTALLATION.md">Instalacja po polsku</a> · <a href="USER_GUIDE.md">Podręcznik</a></p>
+</div>
+
+![CodexSwap overview with fictional profiles and usage meters](artifacts/screenshots/public/overview.png)
+
+CodexSwap installs as **Codex Manager**. It keeps each managed profile’s Codex login and local session history in its own directory. Use the official Codex sign-in to add a profile, then choose which account to open in Codex CLI or local VS Code.
+
+## What you can do
+
+| Feature | How it works |
+| --- | --- |
+| Switch profiles | Open Codex CLI or your regular local VS Code with a saved account. Close existing VS Code windows before launching it on a different profile. |
+| Check usage | See the latest usage readings, reset times, and notifications for your managed accounts. |
+| Pick up a session | Resume your own local session, or start a new CLI session on another profile and paste in recent text from the original conversation. |
+| Open Codex Desktop | Use the shared Codex sign-in on Windows. When separate authorization is needed, you choose whether to open it in your browser. |
+| Try the app | Explore the built-in Demo with six fictional profiles before adding your own. |
+
+## Screenshots
+
+All screenshots use fictional Demo data.
+
+| Accounts | Open a saved profile |
+| --- | --- |
+| ![Accounts with six fictional Codex profiles](artifacts/screenshots/public/accounts.png) | ![Dialog for opening CLI, VS Code, or Desktop with a selected profile](artifacts/screenshots/public/open-account.png) |
+| **Usage** | **Local sessions** |
+| ![Usage windows and reset times for demo profiles](artifacts/screenshots/public/usage.png) | ![Local session history with resume and handoff controls](artifacts/screenshots/public/sessions.png) |
+
+## Get started
+
+1. Download the Windows x64 installer from [GitHub Releases](https://github.com/dawidgibaszek/codexswap/releases/latest), then launch **Codex Manager** from the Start menu.
+2. For account management, install [Codex CLI](https://learn.chatgpt.com/docs/quickstart) separately. This release supports **Codex CLI 0.172.0**. VS Code and Codex Desktop are separate installations.
+3. Open **Integrations → Scan clients**, then **Accounts → Add account**. Complete the official sign-in once for each managed profile.
+4. Choose **Use account** on a profile to open a client. Try **Explore demo** to see the app with sample data.
+
+The installer is unsigned, so Windows may show a publisher warning. The release includes a SHA-256 checksum for the downloadable file.
+
+## Build from source
+
+On Windows, use Node.js 24 and npm 11.
+
+~~~powershell
+npm ci
+npm run build
+npm start
+npm test
+npm run package:win
+~~~
+
+The Windows installer is built into the local `release/` directory.
+
+## Project notes
+
+- [Compatibility](COMPATIBILITY.md) and [known limitations](KNOWN_LIMITATIONS.md)
+- [Privacy](PRIVACY.md) and [security model](SECURITY.md)
+- [Changelog](CHANGELOG.md)
+
+CodexSwap is an independent project. Codex and ChatGPT are OpenAI products.

@@ -1,0 +1,160 @@
+export const routes = ['Overview', 'Accounts', 'Integrations', 'Usage', 'Sessions', 'Automation', 'Activity', 'Security', 'Settings'] as const;
+export type Route = typeof routes[number];
+export const colors = ['indigo', 'teal', 'sky', 'orange', 'pink', 'amber'] as const;
+export type ClientKey = 'cli' | 'ide' | 'desktop';
+export type LimitState = 'available' | 'near' | 'reached' | 'stale' | 'unknown';
+export type Profile = {
+  id: string; name: string; avatar: string; color: string; email: string | null; plan: string | null; workspaceId?: string | null;
+  auth: 'unknown' | 'signedOut' | 'signedIn' | 'reauth'; windows: UsageWindow[]; state: LimitState;
+  checked: number | null; updated: number | null; created: number; running: boolean; error: string | null; blockedScopes?: string[];
+};
+export type UsageWindow = { key: string; used: number; minutes: number | null; reset: number | null; scope?: string };
+type StandardUsage = { status: 'error'; error: string } | { status: 'signedOut' } | {
+  status: 'ready'; email: string | null; plan: string | null; workspaceId: string; profileId: string | null;
+  updated: number; windows: UsageWindow[]; state: LimitState; blockedScopes: string[];
+};
+export type Client = { key: ClientKey; detected: boolean | null; running: boolean | null; version: string | null; extension: string | null; supported: boolean };
+export type Session = { id: string; name?: string; cwd: string; updatedAt: number; status: string; favorite: boolean; canResume: boolean };
+export type Event = { id: string; kind: string; at: number };
+export const settingsDefaults = {
+  theme: 'dark', language: 'en', monitoring: false, frequency: 300, retention: 30,
+  noticeNear: true, noticeReached: true, noticeReset: false, noticeAuth: true,
+  tray: false, minimize: false, startup: false, mode: 'global',
+} as const;
+export type Settings = { -readonly [K in keyof typeof settingsDefaults]: typeof settingsDefaults[K] extends number
+  ? number : typeof settingsDefaults[K] extends boolean ? boolean : string };
+export type Snapshot = {
+  standardUsage?: StandardUsage | null;
+  sessionUsage?: { session: string; workspace: string | null; scope: string; minutes: number; used: number; at: number; reset: number }[];
+  profiles: Profile[]; clients: Client[]; settings: Settings; activity: Event[];
+  selected: string | null; cliProfile: string | null; lastScan: number | null; lastSync: number | null;
+  login: { profile: string; stage: string; target: 'profile' | 'shared' } | null; busy: string | null;
+  security: { at: number; profilePaths: boolean; renderer: boolean; credentialSystem: boolean; localOrigin: boolean; permissions: boolean | null } | null;
+};
+export type Fields = { name: string; color: string; avatar: string; workspaceId?: string };
+export type Payload = Record<string, string | number | boolean | undefined>;
+export type Reply = { value?: unknown; error?: string; blockingClients?: ClientKey[] };
+export type Bridge = {
+  run: (action: string, data?: Payload) => Promise<Reply>;
+  watch: (callback: (snapshot: Snapshot) => void) => () => void;
+  navigate: (callback: (route: string) => void) => () => void;
+};
+declare global { interface Window { manager?: Bridge } }
+
+export const clientNames = { cli: 'Codex CLI', ide: 'Codex for VS Code', desktop: 'Codex Desktop' };
+export const blank: Snapshot = {
+  profiles: [], clients: (['cli', 'ide', 'desktop'] as const).map((key) => ({
+    key, detected: null, running: null, version: null, extension: null, supported: false,
+  })),
+  selected: null, cliProfile: null, lastScan: null, lastSync: null, busy: null, login: null, activity: [], security: null,
+  settings: { ...settingsDefaults },
+};
+
+export function nextReset(profiles: Profile[], now = Date.now()) {
+  const resets = profiles.filter((p) => p.state !== 'stale')
+    .flatMap((p) => p.windows).flatMap((w) => w.reset && w.reset > now ? [w.reset] : []);
+  return resets.length ? Math.min(...resets) : null;
+}
+
+export function relative(time: number | null, language = 'en', now = Date.now()) {
+  if (time === null) return '—';
+  const delta = time - now;
+  const abs = Math.abs(delta);
+  const [divisor, unit] = abs >= 86400000 ? [86400000, 'day'] as const
+    : abs >= 3600000 ? [3600000, 'hour'] as const : [60000, 'minute'] as const;
+  return new Intl.RelativeTimeFormat(language, { numeric: 'auto' }).format(Math.round(delta / divisor), unit);
+}
+
+export function formatDate(time: number | null, language = 'en') {
+  return time === null ? '—' : new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(time);
+}
+
+export function matches(profile: Profile, search: string) {
+  return [profile.name, profile.email, profile.plan, profile.workspaceId].some((field) => field?.toLowerCase().includes(search.trim().toLowerCase()));
+}
+
+export function makeDemo(now = Date.now()): Snapshot {
+  const profile = (index: number, name: string, auth: Profile['auth'], state: LimitState, used?: number, weekly?: number): Profile => ({
+    id: 'demo-' + index, name, email: name.toLowerCase().replaceAll(' ', '.') + '@example.com', color: colors[index], avatar: '',
+    plan: index === 0 || index === 3 ? 'pro' : 'plus', auth, state, checked: now - 2 * 60000, created: now - index * 120000,
+    windows: used === undefined || weekly === undefined ? [] : [
+      { key: 'primary', used, minutes: 300, reset: now + (index + 1) * 5400000 },
+      { key: 'secondary', used: weekly, minutes: 10080, reset: now + (index + 3) * 86400000 },
+    ],
+    updated: used === undefined ? null : now - 2 * 60000, running: index === 0, error: index === 5 ? 'USAGE_UNAVAILABLE' : null,
+  });
+  return {
+    ...blank, settings: { ...blank.settings, monitoring: true },
+    profiles: [
+      profile(0, 'Studio Primary', 'signedIn', 'available', 24, 38),
+      profile(1, 'Product Engineering', 'signedIn', 'available', 58, 42),
+      profile(2, 'Research Lab', 'signedIn', 'near', 89, 71),
+      profile(3, 'Release Workspace', 'signedIn', 'reached', 100, 86),
+      profile(4, 'Personal Workspace', 'reauth', 'unknown'),
+      profile(5, 'Sandbox', 'signedIn', 'unknown'),
+    ],
+    clients: [
+      { key: 'cli', detected: true, running: true, version: '0.172.0', extension: null, supported: true },
+      { key: 'ide', detected: true, running: true, version: '1.148.0', extension: '26.1120.50957', supported: false },
+      { key: 'desktop', detected: true, running: false, version: '1.0.0', extension: null, supported: false },
+    ],
+    selected: 'demo-0', cliProfile: 'demo-0', lastScan: now - 2 * 60000, lastSync: now - 2 * 60000,
+    activity: [
+      { id: '1', kind: 'limitReached', at: now - 2 * 60000 },
+      { id: '2', kind: 'synced', at: now - 2 * 60000 },
+      { id: '3', kind: 'authRequired', at: now - 40 * 60000 },
+      { id: '4', kind: 'profileSelected', at: now - 95 * 60000 },
+    ],
+  };
+}
+
+export const eventNames: Record<string, [string, string]> = {
+  clientDetected: ['Client detected', 'Wykryto klienta'], clientLost: ['Client disconnected', 'Utracono integrację'],
+  limitReached: ['Usage limit reached', 'Osiągnięto limit'], limitNear: ['Approaching usage limit', 'Zbliża się limit'],
+  limitRenewed: ['Usage capacity renewed', 'Odnowiono limit'], authRequired: ['Sign-in required', 'Wymagane logowanie'],
+  synced: ['Usage synchronized', 'Zsynchronizowano limity'], syncFailed: ['Usage sync had errors', 'Błędy synchronizacji limitów'],
+  profileSelected: ['Active profile changed', 'Zmieniono aktywny profil'], profileAdded: ['Profile added', 'Dodano profil'],
+  profileRemoved: ['Profile removed', 'Usunięto profil'], profileEdited: ['Profile updated', 'Zmieniono profil'],
+  operationFailed: ['Operation failed', 'Operacja nie powiodła się'], diagnostics: ['Integrations scanned', 'Sprawdzono integracje'],
+  loginCompleted: ['Sign-in verified', 'Potwierdzono logowanie'], loginCanceled: ['Sign-in canceled', 'Anulowano logowanie'],
+  securityChecked: ['Security check completed', 'Ukończono kontrolę bezpieczeństwa'],
+  clientOpened: ['Client opened', 'Otwarto klienta'], sessionResumed: ['Session resumed', 'Wznowiono sesję'],
+  settingsChanged: ['Settings updated', 'Zapisano ustawienia'],
+  sharedLoginCompleted: ['Standard CLI login verified', 'Potwierdzono konto zwykłego CLI'],
+  cliAssigned: ['Default CLI profile changed', 'Zmieniono domyślny profil CLI'],
+};
+
+export const errors: Record<string, [string, string]> = {
+  BUSY: ['Another operation is in progress.', 'Trwa inna operacja.'],
+  INVALID_INPUT: ['Check the entered values and try again.', 'Sprawdź wprowadzone wartości i spróbuj ponownie.'],
+  CLI_UNSUPPORTED: ['This operation requires Codex CLI 0.172.0.', 'Ta operacja wymaga Codex CLI 0.172.0.'],
+  SESSION_ACTIVE: ['Close this profile’s CLI window before changing its credentials.', 'Zamknij konsolę tego profilu przed zmianą uwierzytelnienia.'],
+  SESSION_CONTEXT_EMPTY: ['This session has no saved text messages to share.', 'W tej sesji brakuje zapisanych wiadomości tekstowych do przekazania.'],
+  LOGIN_REQUIRED: ['Sign in to this profile first.', 'Najpierw zaloguj się do tego profilu.'],
+  LOGIN_TIMEOUT: ['Sign-in timed out. Start again from the profile menu.', 'Upłynął czas logowania. Ponów próbę z menu profilu.'],
+  LOGIN_FAILED: ['Codex reported a sign-in failure.', 'Codex zgłosił błąd logowania.'],
+  LOGIN_UNCONFIRMED: ['Codex could not verify the sign-in.', 'Codex nie potwierdził logowania.'],
+  ACCOUNT_MISMATCH: ['This profile belongs to a different account or workspace. Use the original account or create a new profile.', 'Ten profil należy do innego konta lub obszaru roboczego. Użyj pierwotnego konta albo utwórz nowy profil.'],
+  SHARED_CLIENTS_RUNNING: ['Clients are still running, possibly in the background. Close them before updating shared sign-in.', 'Klienci nadal działają, także w tle. Zamknij ich przed aktualizacją wspólnego logowania.'],
+  SHARED_PROCESS_SCAN_FAILED: ['Could not check which clients are running. Try again.', 'Nie udało się sprawdzić uruchomionych klientów. Spróbuj ponownie.'],
+  SHARED_BROWSER_REQUIRED: ['This account requires authorization for shared sign-in. In Use selected account, choose browser sign-in if you want to authorize it.', 'To konto wymaga autoryzacji wspólnego logowania. W oknie Użyj wybranego konta możesz wybrać logowanie w przeglądarce.'],
+  IDE_PROFILE_UNSUPPORTED: ['Opening an account requires a local VS Code installation with the Codex extension.', 'Otwarcie profilu wymaga lokalnej instalacji VS Code z rozszerzeniem Codex.'],
+  IDE_ALREADY_RUNNING: ['Close VS Code before opening the selected account. An open window keeps its current Codex environment.', 'Zamknij VS Code przed otwarciem wybranego konta. Otwarte okno zachowuje swoje obecne środowisko Codexa.'],
+  DESKTOP_HOME_MISMATCH: ['Codex Desktop for Windows uses the default .codex folder. This Manager uses a custom CODEX_HOME.', 'Codex Desktop na Windows używa domyślnego katalogu .codex. Ten Manager korzysta z własnego CODEX_HOME.'],
+  DESKTOP_ALREADY_RUNNING: ['Close Codex Desktop before opening it with the verified shared sign-in.', 'Zamknij Codex Desktop przed uruchomieniem go z potwierdzonym wspólnym logowaniem.'],
+  CLOSE_CLIENTS_FAILED: ['Windows could not close the Codex processes. Check the running applications and try again.', 'Windows nie mógł zamknąć procesów Codexa. Sprawdź uruchomione aplikacje i spróbuj ponownie.'],
+  CLOSE_CLIENTS_INCOMPLETE: ['Some processes are still running. Check for save prompts or applications that started again.', 'Część procesów nadal działa. Sprawdź, czy aplikacja czeka na zapis plików albo uruchomiła się ponownie.'],
+  SHARED_CONFIG_UNSUPPORTED: ['The standard CLI uses a custom or managed authentication configuration. The shared login is unavailable.', 'Zwykły CLI korzysta z niestandardowej lub zarządzanej konfiguracji uwierzytelniania. Zmiana wspólnego logowania jest niedostępna.'],
+  SHARED_ACCOUNT_MISMATCH: ['The browser signed in to a different account or workspace. Check the standard CLI login and retry with the selected account.', 'Przeglądarka zalogowała inne konto lub obszar roboczy. Sprawdź logowanie zwykłego CLI i ponów próbę z wybranym kontem.'],
+  SHARED_CONFIG_SAVE_FAILED: ['Could not save the Codex credential store setting. Check the configuration and try again.', 'Nie udało się zapisać ustawienia magazynu poświadczeń Codexa. Sprawdź konfigurację i spróbuj ponownie.'],
+  CODEX_UNAVAILABLE: ['The Codex App Server disconnected.', 'Codex App Server rozłączył się.'],
+  CODEX_TIMEOUT: ['Codex took too long to respond.', 'Codex nie odpowiedział w wyznaczonym czasie.'],
+  CODEX_REQUEST_FAILED: ['Codex rejected the request. Check the client and system credential store.', 'Codex odrzucił żądanie. Sprawdź klienta i magazyn poświadczeń.'],
+  UNEXPECTED_PROFILE_FILE: ['The managed profile contains an unexpected auth.json.', 'W katalogu zarządzanego profilu wykryto nieoczekiwany plik auth.json.'],
+  PROFILE_CONFIG_UNSUPPORTED: ['The profile’s config.toml is invalid or contains unsupported settings.', 'Plik config.toml profilu jest nieprawidłowy lub zawiera nieobsługiwane ustawienia.'],
+  USAGE_OWNER_MISMATCH: ['Usage belongs to a different account or workspace.', 'Odczyt dotyczy innego konta lub obszaru roboczego.'],
+  USAGE_UNAVAILABLE: ['Unable to read usage. Retry the refresh.', 'Nie udało się odczytać limitów. Ponów odświeżenie.'],
+  UNSAFE_PATH: ['The selected path could not be verified.', 'Nie udało się zweryfikować ścieżki.'],
+  OPEN_FAILED: ['The system could not open this item.', 'System nie mógł otworzyć tego elementu.'],
+  CLIENT_MISSING: ['The client is unavailable.', 'Klient jest niedostępny.'],
+};

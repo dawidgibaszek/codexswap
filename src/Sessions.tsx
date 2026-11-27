@@ -1,0 +1,100 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, CircleAlert, Folder, RefreshCw, Search, Star, Terminal } from 'lucide-react';
+import { formatDate, relative, type Payload, type Profile, type Session } from './model';
+
+type Page = {
+  profile: string;
+  phase: 'idle' | 'loading' | 'ready' | 'error';
+  items: Session[];
+  more: boolean;
+};
+
+const emptyPage: Page = { profile: '', phase: 'idle', items: [], more: false };
+
+export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, t, language, onResume, onShare }: {
+  profiles: Profile[];
+  profileId: string;
+  chooseProfile: (id: string) => void;
+  cli: boolean;
+  busy: boolean;
+  send: (action: string, data?: Payload) => Promise<unknown>;
+  t: (en: string, pl: string) => string;
+  language: string;
+  onResume?: (id: string) => void;
+  onShare?: (id: string) => void;
+}) {
+  const [page, setPage] = useState<Page>(emptyPage);
+  const [query, setQuery] = useState('');
+  const [favorites, setFavorites] = useState(false);
+  const sequence = useRef(0);
+  const current = page.profile === profileId ? page : emptyPage;
+
+  async function load(more = false) {
+    const requested = ++sequence.current;
+    setPage({ ...current, profile: profileId, phase: 'loading' });
+    const result = await send('sessions', { id: profileId, value: more }) as Pick<Page, 'items' | 'more'> | false;
+    if (requested !== sequence.current) return;
+    setPage(result ? { ...result, profile: profileId, phase: 'ready' } : { ...current, profile: profileId, phase: 'error' });
+  }
+
+  useEffect(() => {
+    if (profileId && cli && !busy && current.phase === 'idle') void load();
+  });
+
+  const items = current.items.filter((item) => (!favorites || item.favorite) &&
+    [item.name, item.cwd, item.id].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const refreshing = current.phase === 'loading' || (cli && !!profileId && current.phase === 'idle');
+  const profile = profiles.find((item) => item.id === profileId);
+  const empty = !profileId ? t('Add an account to see its managed sessions.', 'Dodaj konto, aby zobaczyć jego zarządzane sesje.')
+    : !cli ? t('A supported Codex CLI is required to read this history.', 'Do odczytu historii potrzebna jest obsługiwana wersja Codex CLI.')
+      : refreshing ? t('Loading recent sessions…', 'Wczytywanie ostatnich sesji…')
+        : current.phase === 'error' ? t('Could not read this profile’s sessions. Try Refresh.', 'Nie udało się odczytać sesji profilu. Spróbuj odświeżyć.')
+          : current.items.length ? t('No sessions match the filters.', 'Brak sesji pasujących do filtrów.')
+            : t('This profile has no saved local sessions yet.', 'Ten profil nie ma jeszcze zapisanych lokalnych sesji.');
+
+  return <>
+    <div className="toolbar">
+      {!onResume && <label className="select-wrap"><Folder size={15}/><select aria-label={t('Session profile', 'Profil sesji')} value={profileId} onChange={(event) => {
+        sequence.current++;
+        setPage(emptyPage);
+        chooseProfile(event.target.value);
+      }}>
+        {!profiles.length && <option value="">{t('No profiles', 'Brak profili')}</option>}
+        {profiles.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+      </select></label>}
+      <button className="btn" disabled={!profileId || !cli || busy || current.phase === 'loading'} onClick={() => void load()}>
+        <RefreshCw size={15} className={refreshing ? 'spin' : ''}/>{t('Refresh sessions', 'Odśwież sesje')}
+      </button>
+      {!onResume && <button className="btn" aria-pressed={favorites} onClick={() => setFavorites(!favorites)}><Star size={15}/>{t('Favorites', 'Ulubione')}</button>}
+      <label className="field-search"><Search size={15}/><input placeholder={t('Find a session…', 'Znajdź sesję…')} value={query} onChange={(e) => setQuery(e.target.value)}/></label>
+    </div>
+    {current.phase === 'error' && items.length > 0 && <div className="notice"><CircleAlert size={16}/>{t('Refresh failed. Showing the last loaded list.', 'Odświeżanie nie powiodło się. Wyświetlam ostatnią wczytaną listę.')}</div>}
+    {onResume && profile?.running && items.length > 0 && <p className="quiet">{t('Close this profile’s open CLI windows before resuming a saved session.', 'Zamknij otwarte konsole tego profilu, aby wznowić zapisaną sesję.')}</p>}
+    {items.length ? <div className={'panel sessions-list' + (onResume ? ' picker-results' : '')} aria-busy={refreshing}>{items.map((item) => <div key={item.id}>
+      {onResume ? <Folder size={16} className="muted"/> : <button className="icon-btn" aria-pressed={item.favorite} aria-label={t('Favorite session', 'Ulubiona sesja')} disabled={busy} onClick={async () => {
+        const requested = sequence.current;
+        const result = await send('favorite', { id: profileId, thread: item.id }) as Pick<Page, 'items' | 'more'> | false;
+        if (result && requested === sequence.current) setPage({ ...result, profile: profileId, phase: 'ready' });
+      }}><Star size={17} fill={item.favorite ? 'currentColor' : 'none'}/></button>}
+      <span className="truncate" title={item.cwd + ' · ' + formatDate(item.updatedAt, language) + ' · ' + item.id}>
+        <strong>{item.name || item.cwd.split(/[\\/]/).filter(Boolean).at(-1) || item.cwd}</strong>
+        <small>{item.cwd} · {relative(item.updatedAt, language)} · {onResume ? item.id.slice(-8) : item.status === 'active' ? t('Active', 'Aktywna') : item.status === 'idle' ? t('Idle', 'Bezczynna') : t('Stored', 'Zapisana')}</small></span>
+      {!onResume && <>
+        <button className="btn" disabled={busy} onClick={() => void send('folder', { id: profileId, thread: item.id })}><Folder size={15}/>{t('Folder', 'Katalog')}</button>
+        <button className="btn" disabled={busy} onClick={() => void send('copySession', { id: profileId, thread: item.id })}>{t('Copy ID', 'Kopiuj ID')}</button>
+      </>}
+      <button className="btn" disabled={!item.canResume || busy || !!profile?.running || item.status === 'active'} onClick={() => {
+        if (onResume) onResume(item.id);
+        else void send('open', { key: 'cli', id: profileId, thread: item.id });
+      }}>{t('Resume', 'Wznów')}<ArrowUpRight size={14}/></button>
+      {onShare && <button className="btn" disabled={busy} onClick={() => onShare(item.id)}>{t('Continue on another account', 'Kontynuuj na innym koncie')}</button>}
+    </div>)}</div> : <div className="empty panel" role="status" aria-busy={refreshing}>
+      <div className="empty-icon">{current.phase === 'error' ? <CircleAlert size={21}/> : <Folder size={21}/>}</div><strong>{empty}</strong>
+    </div>}
+    {current.more && <button className="btn demo-actions" disabled={busy || refreshing} onClick={() => void load(true)}>{t('Load more', 'Wczytaj więcej')}</button>}
+    {!onResume && <div className="toolbar demo-actions">
+      <span className="muted">{t('Sessions created outside the Manager stay in the local Codex CLI history.', 'Sesje utworzone poza Managerem pozostają w lokalnej historii Codex CLI.')}</span>
+      <button className="btn" disabled={!cli || busy} onClick={() => void send('openLocalHistory')}><Terminal size={15}/>{t('Open local CLI history', 'Otwórz lokalną historię CLI')}<ArrowUpRight size={14}/></button>
+    </div>}
+  </>;
+}
