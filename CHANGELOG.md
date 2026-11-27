@@ -1,5 +1,9 @@
 # Dziennik zmian
 
+## 0.1.21 · 27 listopada 2026
+
+- Przycisk **Kopiuj link** obok **Zaloguj** na karcie konta pozwala otworzyć logowanie Codexa w wybranej przeglądarce na tym komputerze.
+
 ## 0.1.20 · 27 listopada 2026
 
 - W zakładce **Sesje** można rozpocząć nową rozmowę lub wznowić istniejącą w czacie CodexSwap.

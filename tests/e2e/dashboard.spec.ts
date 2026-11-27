@@ -46,6 +46,32 @@ test('sidebar checks for an update and installs the available version', async ({
   await expect.poll(async () => (await page.evaluate(() => window.manager!.run('fixtureInstalled'))).value).toBe(true);
 });
 
+test('unsigned profile offers to copy its sign-in link next to sign in', async ({ page }) => {
+  const snapshot = fixture();
+  snapshot.settings = { ...snapshot.settings, language: 'pl' };
+  snapshot.profiles[0] = { ...snapshot.profiles[0], auth: 'unknown', email: null };
+  await page.addInitScript((initial) => {
+    let sendSnapshot: (value: typeof initial) => void;
+    window.manager = {
+      watch: (callback) => { sendSnapshot = callback; return () => {}; },
+      navigate: () => () => {},
+      run: async (action, data) => {
+        if (action === 'snapshot') return { value: initial };
+        if (action === 'copyLoginLink' && data?.id === 'fixture-0') {
+          sendSnapshot({ ...initial, busy: 'login', login: { profile: data.id, stage: 'copied', target: 'profile' } });
+          return {};
+        }
+        return { error: 'INVALID_INPUT' };
+      },
+    };
+  }, snapshot);
+  await page.goto('/');
+  const profile = page.locator('.profile-card').filter({ hasText: 'Studio Primary' });
+  await expect(profile.getByRole('button', { name: 'Zaloguj', exact: true })).toBeVisible();
+  await profile.getByRole('button', { name: 'Kopiuj link', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Skopiowano link.');
+});
+
 test('sessions open separate chat tabs and keep drafts with their account', async ({ page }, testInfo) => {
   await page.addInitScript((snapshot) => {
     const rows = snapshot.profiles.map((profile, index) => ({

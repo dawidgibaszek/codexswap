@@ -113,6 +113,7 @@ h1{font-size:34px;font-weight:650;line-height:1.15;letter-spacing:-.045em}
 .profile-launch svg:last-child{margin-left:auto;color:var(--accent)}
 .profile-foot{margin-top:7px;color:var(--subtle);font-size:11px}
 .profile-foot>span{display:flex;align-items:center;gap:4px}
+.profile-login-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:2px 10px}
 .profile-error{color:var(--red);margin-top:8px}
 .profile-workspace{color:var(--subtle);font-size:10.5px;margin-top:6px}
 .profile-workspace summary{cursor:pointer;width:max-content}

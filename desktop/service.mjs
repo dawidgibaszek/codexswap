@@ -40,6 +40,7 @@ export class Manager extends EventEmitter {
   sessionUsage = [];
   busy = null;
   login = null;
+  #loginUrl = null;
   timer = null;
   servers = new Set();
   retries = new Map();
@@ -151,14 +152,14 @@ export class Manager extends EventEmitter {
     return account.auth;
   }
 
-  async signIn(id) {
+  async signIn(id, copyLink = false) {
     return this.loginOperation(() => this.rpc(id, async (server) => {
       if (this.canceled) return;
       const attempts = new Set(this.store.readSetting('loginAttempts') ?? []);
       attempts.add(id);
       this.store.setting('loginAttempts', [...attempts]);
       this.store.invalidate(id);
-      if (!await this.browserLogin(server, id, 'profile')) return;
+      if (!await this.browserLogin(server, id, 'profile', copyLink)) return;
       if (await this.checkLogin(server, id, true) !== 'signedIn') throw new Error('LOGIN_UNCONFIRMED');
       this.store.log('loginCompleted');
     }, false, { requiredWorkspace: this.store.profile(id).workspaceId }));
@@ -171,11 +172,23 @@ export class Manager extends EventEmitter {
       finally {
         this.cancelLogin = null;
         this.login = null;
+        this.#loginUrl = null;
       }
     });
   }
 
-  async browserLogin(server, id, target) {
+  async useLoginLink(copyLink) {
+    const attempt = this.login;
+    if (copyLink) this.system.copyText(this.#loginUrl);
+    else await this.system.openLogin(this.#loginUrl);
+    if (attempt && this.login === attempt && !this.canceled) {
+      attempt.stage = copyLink ? 'copied' : 'browser';
+      this.change();
+    }
+    return true;
+  }
+
+  async browserLogin(server, id, target, copyLink = false) {
     if (this.canceled) return false;
     this.login = { profile: id, stage: 'starting', target };
     this.change();
@@ -197,9 +210,8 @@ export class Manager extends EventEmitter {
     this.cancelLogin = () => complete(null);
     if (this.canceled) complete(null);
     else {
-      this.login.stage = 'browser';
-      this.change();
-      await this.system.openLogin(result.authUrl);
+      this.#loginUrl = result.authUrl;
+      await this.useLoginLink(copyLink);
       if (events.has(loginId)) complete(events.get(loginId));
     }
     const timer = setTimeout(() => complete(null), 240000);
@@ -855,11 +867,14 @@ export class Manager extends EventEmitter {
       clear: () => this.store.clear(),
       export: () => this.system.exportActivity(this.store.activity()),
     };
-    if (action === 'login') {
+    if (action === 'login' || action === 'copyLoginLink') {
+      const copyLink = action === 'copyLoginLink';
+      if (this.login?.target === 'profile' && this.login.profile === id && this.#loginUrl && !this.canceled &&
+          ['browser', 'copied'].includes(this.login.stage)) return this.useLoginLink(copyLink);
       if (this.busy) throw new Error('BUSY');
       this.store.profile(id);
       if (this.findChat(id)) throw new Error('CHAT_OPEN');
-      return this.signIn(id);
+      return this.signIn(id, copyLink);
     }
     if (action === 'sharedLogin') return this.applySharedLogin(id, { allowBrowser: value === true });
     if (action === 'openProfileDesktop') return this.openProfileDesktop(id, value === true);

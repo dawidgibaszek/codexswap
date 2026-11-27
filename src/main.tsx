@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { version } from '../package.json';
 import {
   Activity, ArrowDownUp, ArrowRight, ArrowUpRight, Bell, Blocks, ChartNoAxesCombined, Check,
-  ChevronRight, CircleAlert, Clock3, CodeXml, Command, Download, Ellipsis, ExternalLink, Folder, LayoutGrid,
+  ChevronRight, CircleAlert, Clock3, CodeXml, Command, Copy, Download, Ellipsis, ExternalLink, Folder, LayoutGrid,
   List, ListFilter, LockKeyhole, Menu, MessageSquare, Monitor, Moon, Plus, RefreshCw, Search, Settings2, ShieldCheck,
   SlidersHorizontal, Sun, Terminal, UserRoundCheck, UsersRound, X, Zap,
 } from 'lucide-react';
@@ -79,8 +79,8 @@ function ProfileMenu({ p, t, send, edit, remove, sessions, launch, cli }: {
     </div>
   </details>;
 }
-function ProfileCard({ p, selected, t, language, send, edit, remove, sessions, launch, select, cli, reorder }: {
-  p: Profile; selected: boolean; t: Text; language: string; send: Send; edit: () => void; remove: () => void; sessions: () => void; launch: () => void; select: () => void; cli: boolean; reorder?: boolean;
+function ProfileCard({ p, selected, t, language, send, edit, remove, sessions, launch, select, cli, reorder, loginDisabled }: {
+  p: Profile; selected: boolean; t: Text; language: string; send: Send; edit: () => void; remove: () => void; sessions: () => void; launch: () => void; select: () => void; cli: boolean; reorder?: boolean; loginDisabled: boolean;
 }) {
   const status = p.auth === 'reauth' ? 'reauth' : p.state;
   return <article className={'panel profile-card' + (selected ? ' selected' : '')} draggable={reorder}
@@ -100,7 +100,11 @@ function ProfileCard({ p, selected, t, language, send, edit, remove, sessions, l
     {p.error && <small className="profile-error">{t(...(errors[p.error] ?? errors.USAGE_UNAVAILABLE))}</small>}
     {p.auth === 'signedIn' && <button className="btn profile-launch" disabled={!cli} onClick={launch}><Terminal size={16}/>{t('Open new CLI session', 'Otwórz nową sesję CLI')}<ChevronRight size={16}/></button>}
     <div className="profile-foot"><span title={formatDate(p.updated, language)}><Clock3 size={13}/>{relative(p.updated, language)}</span>
-      {p.auth !== 'signedIn' ? <button disabled={!cli || p.running} className="text-btn" onClick={() => void send('login', { id: p.id })}>{t('Sign in', 'Zaloguj')}<ChevronRight size={13}/></button>
+      {p.auth !== 'signedIn' ? <div className="profile-login-actions">
+        <button disabled={loginDisabled} className="text-btn" title={t('Copy sign-in link', 'Skopiuj link do logowania')}
+          onClick={() => void send('copyLoginLink', { id: p.id })}><Copy size={13}/>{t('Copy link', 'Kopiuj link')}</button>
+        <button disabled={loginDisabled} className="text-btn" onClick={() => void send('login', { id: p.id })}>{t('Sign in', 'Zaloguj')}<ChevronRight size={13}/></button>
+      </div>
         : <button className="text-btn" onClick={select}>{selected ? t('Use account', 'Użyj konta') : t('Select account', 'Wybierz konto')}</button>}</div>
     {p.workspaceId && <details className="profile-workspace"><summary>ChatGPT workspace</summary><code>{p.workspaceId}</code></details>}
   </article>;
@@ -252,6 +256,7 @@ function App() {
       }
       if (action === 'deleteSession' && value === true) showToast(tr('Local session deleted.', 'Usunięto lokalną sesję.'));
       if (action === 'copySession') showToast(tr('Session ID copied', 'Skopiowano identyfikator sesji'));
+      if (action === 'copyLoginLink' && value === true) showToast(tr('Sign-in link copied.', 'Skopiowano link do logowania.'));
       if (action === 'closeCodexClients' && value === true) {
         showToast(tr('Codex processes are closed. Choose an application to open with this account.', 'Procesy Codexa są zamknięte. Wybierz aplikację, którą chcesz otworzyć z tym kontem.'));
       }
@@ -309,6 +314,7 @@ function App() {
     if (launched === true) setOverlay((active) => active?.type === 'launch' && active.id === id ? null : active);
   }
   const actions = (p: Profile) => ({ p, selected: p.id === selected, t, language, send, cli,
+    loginDisabled: !cli || p.running || (!!busy && !(login?.target === 'profile' && login.profile === p.id && login.stage !== 'starting')),
     edit: () => setOverlay({ type: 'profile', profile: p }), remove: () => setOverlay({ type: 'remove', profile: p }),
     launch: () => showLaunch(p.id),
     select: () => void selectAccount(p.id),
@@ -407,7 +413,9 @@ function App() {
           </div>
         </div>}
         <div className="page-head"><div><h1>{title(route)}</h1><p>{description[route]}</p></div><div className="button-row">{pageActions[route]}</div></div>
-        {login && <div className="notice login-notice" role="status"><RefreshCw className="spin" size={16}/><span>{login.stage === 'browser'
+        {login && <div className="notice login-notice" role="status"><RefreshCw className="spin" size={16}/><span>{login.stage === 'copied'
+          ? t('Sign-in link copied. Open it in a browser on this computer.', 'Skopiowano link. Otwórz go w przeglądarce na tym komputerze.')
+          : login.stage === 'browser'
           ? login.target === 'shared' ? t('Choose the indicated account in your browser to update shared Codex sign-in.', 'Wybierz wskazane konto w przeglądarce, aby zmienić wspólne logowanie Codexa.')
             : t('Complete sign-in in your browser.', 'Zakończ logowanie w przeglądarce.')
           : t('Starting OpenAI sign-in…', 'Uruchamianie logowania OpenAI…')}</span><button className="btn" onClick={() => void send('cancelLogin')}>{t('Cancel', 'Anuluj')}</button></div>}

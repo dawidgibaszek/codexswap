@@ -355,6 +355,45 @@ test('manager rejects undeclared commands and protects an active CLI profile', a
   db.db.close();
 });
 
+test('copying a profile sign-in link keeps the same local OAuth attempt open', { timeout: 5000 }, async () => {
+  const db = new Store(':memory:');
+  const id = db.add(profile);
+  const other = db.add({ ...profile, name: 'Another profile' });
+  const url = 'https://auth.openai.com/authorize?state=fixture';
+  const copied = [];
+  const opened = [];
+  const calls = [];
+  const manager = new Manager(db, '', { copyText: (link) => copied.push(link), openLogin: async (link) => opened.push(link) });
+  const server = new EventEmitter();
+  server.request = async (method, args) => {
+    calls.push(method);
+    if (method === 'account/login/start') return { type: 'chatgpt', loginId: 'fixture', authUrl: url };
+    assert.equal(method, 'account/login/cancel');
+    assert.equal(args.loginId, 'fixture');
+  };
+  manager.rpc = async (profile, callback) => { assert.equal(profile, id); return callback(server); };
+  let showCopied;
+  const ready = new Promise((resolve) => { showCopied = resolve; });
+  manager.on('change', ({ login }) => { if (login?.stage === 'copied') showCopied(); });
+  const login = manager.run('copyLoginLink', { id });
+  try {
+    await Promise.race([ready, login]);
+    assert.deepEqual(copied, [url]);
+    assert.deepEqual(opened, []);
+    assert.equal(JSON.stringify(manager.view()).includes(url), false);
+    await assert.rejects(manager.run('copyLoginLink', { id: other }), /BUSY/);
+    assert.equal(await manager.run('copyLoginLink', { id }), true);
+    assert.equal(await manager.run('login', { id }), true);
+    assert.deepEqual(copied, [url, url]);
+    assert.deepEqual(opened, [url]);
+  } finally {
+    await manager.run('cancelLogin');
+    await login;
+    db.db.close();
+  }
+  assert.deepEqual(calls, ['account/login/start', 'account/login/cancel']);
+});
+
 test('closing Codex processes requires confirmation and reports remaining clients', async (t) => {
   const store = new Store(':memory:');
   t.after(() => store.db.close());
