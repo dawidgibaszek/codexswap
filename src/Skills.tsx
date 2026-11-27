@@ -49,6 +49,22 @@ function SkillFolder({ destination, demo, t, send }: Pick<Props, 'demo' | 't' | 
     return () => { active = false; };
   }, [demo, id, revision]);
 
+  const [batch, setBatch] = useState<{ imported: number; skipped: number; failed: string[] } | null>(null);
+
+  async function installAll() {
+    setImporting(true);
+    setBatch(null);
+    try {
+      const result = await send('importRepositorySkills', { id });
+      if (result && typeof result === 'object') {
+        setBatch(result as NonNullable<typeof batch>);
+        setRevision((count) => count + 1);
+      }
+    } finally {
+      setImporting(false);
+    }
+  }
+
   async function install(name?: string) {
     setImporting(true);
     try {
@@ -85,15 +101,21 @@ function SkillFolder({ destination, demo, t, send }: Pick<Props, 'demo' | 't' | 
         : items.length === 0 ? <p className="muted">{t('This folder has no installed skills.', 'W tym katalogu nie ma zainstalowanych skilli.')}</p>
         : <ul className="skill-list">{items.map((name) => <li key={name}><Blocks size={17}/><span>{name}</span></li>)}</ul>}
     </section>
-    <RepositorySkills demo={demo} t={t} send={send} importing={importing} install={install}/>
+    <RepositorySkills demo={demo} t={t} send={send} importing={importing} install={install} installAll={installAll}/>
+    {batch && <p className="repository-skills" role="status">
+      {t(`Imported or updated: ${batch.imported}. Skipped: ${batch.skipped}. Failed: ${batch.failed.length}.`,
+        `Zaimportowano lub zaktualizowano: ${batch.imported}. Pomini?to: ${batch.skipped}. B??dy: ${batch.failed.length}.`)}
+      {batch.failed.length > 0 && ' ' + batch.failed.join(', ')}
+    </p>}
   </div>;
 }
 
 type Repository = { folder: string; items: string[] };
 
-function RepositorySkills({ demo, t, send, importing, install }: Pick<Props, 'demo' | 't' | 'send'> & {
+function RepositorySkills({ demo, t, send, importing, install, installAll }: Pick<Props, 'demo' | 't' | 'send'> & {
   importing: boolean;
   install: (name: string) => Promise<void>;
+  installAll: () => Promise<void>;
 }) {
   const [repository, setRepository] = useState<Repository | null>(null);
   const [loading, setLoading] = useState(!demo);
@@ -129,6 +151,9 @@ function RepositorySkills({ demo, t, send, importing, install }: Pick<Props, 'de
     <div className="skill-heading">
       <h2>{t('Repository skills', 'Skille z repozytorium')}</h2>
       <div className="button-row">
+        {!!repository?.items.length && <button className="btn primary" disabled={demo || loading || importing} onClick={() => void installAll()}>
+          <Download size={16}/>{t('Import all', 'Importuj wszystkie')}
+        </button>}
         {repository && <button className="icon-btn" aria-label={t('Reload repository skills', 'Od?wie? skille z repozytorium')}
           disabled={demo || loading || importing} onClick={() => void load(false)}><RefreshCw size={16}/></button>}
         <button className="btn" disabled={demo || loading || importing} onClick={() => void load(true)}>

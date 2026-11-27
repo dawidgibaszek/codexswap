@@ -489,7 +489,7 @@ function App() {
               </div>)}
             </div>}
             <div className="panel usage-panel"><Section title={t('Usage by account', 'Wykorzystanie według konta')} caption={t('Source · Codex App Server', 'Źródło · Codex App Server')}/>
-              {profiles.length ? profiles.map((p) => <div className="usage-row" key={p.id}><div className="table-profile"><Avatar profile={p}/><span><strong>{p.name}</strong><small>{t(...stateText[p.state])}</small></span></div>
+              {profiles.length ? profiles.map((p) => <div className="usage-row" key={p.id}><div className="table-profile"><Avatar profile={p}/><span className="usage-profile"><strong>{p.name}</strong>{p.email && <small>{p.email}</small>}<small>{t(...stateText[p.state])}</small></span></div>
                 <div><QuotaNotice reading={p} t={t}/>{p.windows.length ? p.windows.map((w) => <WindowBar key={w.key} window={w} stale={p.state === 'stale'} t={t} language={language}/>) : <p className="muted">{t('No current usage data', 'Brak bieżących danych o limitach')}</p>}</div>
                 <div className="usage-reset"><Clock3 size={15}/><span>{t('Next reset', 'Najbliższy reset')}<strong>{formatDate(nextReset([p]), language)}</strong>
                   <small>{p.error ? t(...(errors[p.error] ?? errors.USAGE_UNAVAILABLE)) : t('Updated', 'Aktualizacja') + ' ' + relative(p.updated, language)}</small>

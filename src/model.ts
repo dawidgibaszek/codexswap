@@ -127,7 +127,7 @@ export const eventNames: Record<string, [string, string]> = {
 export const errors: Record<string, [string, string]> = {
   SKILL_LINK: ['Enter a GitHub folder or SKILL.md link.', 'Podaj link do katalogu na GitHubie lub do pliku SKILL.md.'],
   SKILL_DOWNLOAD: ['Could not download the skill from GitHub. Check the link and try again.', 'Nie uda?o si? pobra? skilla z GitHuba. Sprawd? link i spr?buj ponownie.'],
-  SKILL_EXISTS: ['A skill with this name already exists in this folder.', 'Skill o tej nazwie ju? istnieje w tym katalogu.'],
+  SKILL_EXISTS: ['This skill already exists and a newer version could not be confirmed.', 'Ten skill ju? istnieje i nie mo?na potwierdzi? nowszej wersji.'],
   SKILL_FORMAT: ['The folder needs a SKILL.md file and files with Windows-compatible names.', 'Katalog musi zawiera? plik SKILL.md i pliki o nazwach obs?ugiwanych przez Windows.'],
   SKILL_TOO_LARGE: ['The skill or its repository exceeds the import limits.', 'Skill lub jego repozytorium przekracza limity importu.'],
   BUSY: ['Another operation is in progress.', 'Trwa inna operacja.'],

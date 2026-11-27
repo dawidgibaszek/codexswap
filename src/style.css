@@ -237,3 +237,5 @@ dialog::backdrop{background:#04040bc0;backdrop-filter:blur(2px)}
 .repository-skills .skill-heading{flex-wrap:wrap}
 .repository-skills .skill-list li>span{flex:1;min-width:0}
 .repository-path{overflow-wrap:anywhere}
+
+.usage-profile{min-width:0;overflow-wrap:anywhere}

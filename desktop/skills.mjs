@@ -63,36 +63,79 @@ export async function listSkills(home, repository = false) {
   return skills.sort((a, b) => a.localeCompare(b));
 }
 
-async function installFiles(home, name, populate) {
+function skillVersion(content) {
+  const header = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content)?.[1];
+  if (!header) return null;
+  const versions = [...header.matchAll(/^version:[ \t]*["']?(\d{1,9}(?:\.\d{1,9}){0,2})["']?[ \t]*(?:#.*)?$/gm)];
+  if (versions.length !== 1) return null;
+  return versions[0][1].split('.').map(Number);
+}
+
+async function canUpdate(installed, incoming) {
+  const readVersion = async (folder) => {
+    const file = await plainPath(path.join(folder, 'SKILL.md'));
+    return (await lstat(file)).size <= maxFile ? skillVersion(await readFile(file, 'utf8')) : null;
+  };
+  try {
+    const current = await readVersion(installed);
+    const next = await readVersion(incoming);
+    if (!current || !next) return false;
+    for (let index = 0; index < 3; index++) {
+      const difference = (next[index] ?? 0) - (current[index] ?? 0);
+      if (difference) return difference > 0;
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT' && error.message !== 'UNSAFE_PATH') throw error;
+  }
+  return false;
+}
+
+async function installFiles(home, name, populate, singleFile = false) {
   const directory = path.join(home, 'skills');
   await mkdir(directory, { mode: 0o700 }).catch((error) => { if (error.code !== 'EEXIST') throw error; });
   await plainPath(directory, true);
   const destination = path.join(directory, name);
-  async function checkDestination() {
-    try { await lstat(destination); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
-    throw new Error('SKILL_EXISTS');
-  }
-  await checkDestination();
-
   const stage = await mkdtemp(path.join(home, '.skill-import-'));
+  const incoming = path.join(stage, 'incoming');
+  const backup = path.join(stage, 'backup');
+  let keepBackup = false;
   try {
+    await mkdir(incoming, { mode: 0o700 });
     await populate(async (parts, content) => {
-      const file = path.join(stage, ...parts);
+      const file = path.join(incoming, ...parts);
       await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
       await writeFile(file, content, { flag: 'wx', mode: 0o600 });
     });
     await plainPath(directory, true);
-    await checkDestination();
-    await rename(stage, destination);
+    const existing = await lstat(destination).catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (!existing) await rename(incoming, destination);
+    else {
+      if (!existing.isDirectory() || !await canUpdate(destination, incoming)) throw new Error('SKILL_EXISTS');
+      if (singleFile) await rename(path.join(incoming, 'SKILL.md'), path.join(destination, 'SKILL.md'));
+      else {
+        await rename(destination, backup);
+        try {
+          await rename(incoming, destination);
+        } catch (error) {
+          keepBackup = true;
+          await rename(backup, destination);
+          keepBackup = false;
+          throw error;
+        }
+      }
+    }
     return name;
   } finally {
-    await rm(stage, { recursive: true, force: true });
+    if (!keepBackup) await rm(stage, { recursive: true, force: true });
   }
 }
 
 export async function importSkill(home, value, request = fetch) {
   const source = skillSource(value);
-  return installFiles(home, source.name, (write) => downloadSkill(source, request, write));
+  return installFiles(home, source.name, (write) => downloadSkill(source, request, write), source.singleFile);
 }
 
 async function downloadSkill(source, request, write) {
@@ -162,4 +205,18 @@ export async function importRepositorySkill(home, repository, name) {
     }
     await copy([]);
   });
+}
+
+export async function importRepositorySkills(home, repository) {
+  const result = { imported: 0, skipped: 0, failed: [] };
+  for (const name of await listSkills(repository, true)) {
+    try {
+      await importRepositorySkill(home, repository, name);
+      result.imported++;
+    } catch (error) {
+      if (error.message === 'SKILL_EXISTS') result.skipped++;
+      else result.failed.push(name);
+    }
+  }
+  return result;
 }

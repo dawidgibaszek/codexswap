@@ -1,5 +1,11 @@
 # Dziennik zmian
 
+## 0.1.15 ? 27 listopada 2026
+
+- **Importuj wszystkie** kopiuje skille z wybranego repozytorium do wskazanego katalogu Codexa.
+- Import zast?puje zainstalowany skill, gdy jego nowa wersja numeryczna w pliku SKILL.md jest wy?sza.
+- Zak?adka **Limity** pokazuje adresy e-mail pod nazwami kont.
+
 ## 0.1.14 ? 27 listopada 2026
 
 - Zak?adka **Skille** pokazuje skille standardowego Codexa, zarz?dzanych profili i wybranego lokalnego repozytorium.

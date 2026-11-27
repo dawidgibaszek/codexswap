@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { importRepositorySkill, importSkill, listSkills } from './skills.mjs';
+import { importRepositorySkill, importRepositorySkills, importSkill, listSkills } from './skills.mjs';
 import path from 'node:path';
 import { allowedLoginUrl, identifier, plainPath, profileHome, scanProcesses } from './platform.mjs';
 import * as cli from './adapters/cli.mjs';
@@ -674,6 +674,11 @@ export class Manager extends EventEmitter {
         const folder = this.store.readSetting('skillsRepository');
         if (!folder) throw new Error('INVALID_INPUT');
         return importRepositorySkill(await skillsHome(true), folder, value);
+      },
+      importRepositorySkills: async () => {
+        const folder = this.store.readSetting('skillsRepository');
+        if (!folder) throw new Error('INVALID_INPUT');
+        return importRepositorySkills(await skillsHome(true), await plainPath(folder, true));
       },
       importSkill: async () => importSkill(await skillsHome(true), value),
       scan: () => this.scan(),

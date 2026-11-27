@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { importRepositorySkill, importSkill, listSkills, skillSource } from '../desktop/skills.mjs';
+import { importRepositorySkill, importRepositorySkills, importSkill, listSkills, skillSource } from '../desktop/skills.mjs';
 
 const url = 'https://github.com/owner/repo/tree/main/skills/example';
 const content = ['---\nname: example\ndescription: Test skill\n---\n', 'reference'];
@@ -38,7 +38,7 @@ test('skill import installs supporting files and preserves an existing skill', a
   assert.equal(await importSkill(home, url, github(files)), 'example');
   assert.deepEqual(await listSkills(home), ['example']);
   assert.equal(await readFile(path.join(home, 'skills', 'example', 'references', 'guide.md'), 'utf8'), 'reference');
-  await assert.rejects(importSkill(home, url, github([])), /SKILL_EXISTS/);
+  await assert.rejects(importSkill(home, url, github(files)), /SKILL_EXISTS/);
 });
 
 test('failed imports leave no partial skill and reject symbolic links', async (t) => {
@@ -66,4 +66,34 @@ test('repository skills can be copied to a separate Codex home', async (t) => {
   assert.equal(await readFile(path.join(home, 'skills', 'example', 'references', 'guide.md'), 'utf8'), 'reference');
   await assert.rejects(importRepositorySkill(home, repository, '../example'), /SKILL_FORMAT/);
   await assert.rejects(importRepositorySkill(home, repository, 'example'), /SKILL_EXISTS/);
+});
+
+test('bulk skill import upgrades newer versions and keeps equal, older, and unknown versions', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'codex-bulk-skills-test-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const repository = path.join(root, 'project');
+  const home = path.join(root, 'codex');
+  const source = path.join(repository, '.agents', 'skills');
+  const installed = path.join(home, 'skills');
+  async function writeSkill(dir, name, version) {
+    const folder = path.join(dir, name);
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, 'SKILL.md'), version ? `---\nversion: "${version}"\n---\n` : 'No declared version');
+  }
+  await writeSkill(source, 'new', '1.0.0');
+  await writeSkill(source, 'upgrade', '1.10.0');
+  await writeSkill(source, 'older', '1.2.0');
+  await writeSkill(source, 'equal', '2.0');
+  await writeSkill(source, 'unknown', null);
+  await writeSkill(source, 'broken', '1.0.0');
+  await mkdir(path.join(source, 'broken', ...Array.from({ length: 21 }, () => 'a')), { recursive: true });
+  await writeSkill(installed, 'upgrade', '1.2.0');
+  await writeSkill(installed, 'older', '1.10.0');
+  await writeSkill(installed, 'equal', '2.0.0');
+  await writeSkill(installed, 'unknown', '1.0.0');
+  assert.deepEqual(await importRepositorySkills(home, repository), { imported: 2, skipped: 3, failed: ['broken'] });
+  assert.match(await readFile(path.join(installed, 'upgrade', 'SKILL.md'), 'utf8'), /1\.10\.0/);
+  assert.match(await readFile(path.join(installed, 'older', 'SKILL.md'), 'utf8'), /1\.10\.0/);
+  assert.match(await readFile(path.join(installed, 'equal', 'SKILL.md'), 'utf8'), /2\.0\.0/);
+  assert.deepEqual(await listSkills(home), ['equal', 'new', 'older', 'unknown', 'upgrade']);
 });
