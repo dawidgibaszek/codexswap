@@ -12,7 +12,8 @@ const icon = path.join(base, 'resources', 'icon.png');
 const csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
 const validErrors = new Set([
   'BUSY', 'INVALID_INPUT', 'PROFILE_MISSING', 'CLIENT_MISSING', 'CLI_UNSUPPORTED', 'SESSION_ACTIVE',
-  'SESSION_MISSING', 'SESSION_CONTEXT_EMPTY', 'LOGIN_REQUIRED', 'LOGIN_TIMEOUT', 'LOGIN_FAILED', 'LOGIN_RESPONSE_INVALID',
+  'SESSION_MISSING', 'SESSION_CONTEXT_EMPTY', 'SESSION_HISTORY_TOO_LARGE', 'SESSION_TRANSFERRED_OPEN_FAILED',
+  'DESKTOP_ACCOUNT_MISMATCH', 'LOGIN_REQUIRED', 'LOGIN_TIMEOUT', 'LOGIN_FAILED', 'LOGIN_RESPONSE_INVALID',
   'LOGIN_UNCONFIRMED', 'ACCOUNT_MISMATCH', 'CODEX_UNAVAILABLE', 'CODEX_REQUEST_FAILED', 'CODEX_TIMEOUT', 'UNSAFE_PATH',
   'UNEXPECTED_PROFILE_FILE', 'PROFILE_CONFIG_UNSUPPORTED', 'TERMINAL_UNAVAILABLE', 'OPEN_FAILED',
   'SHARED_PROCESS_SCAN_FAILED', 'SHARED_CONFIG_UNSUPPORTED', 'SHARED_ACCOUNT_MISMATCH', 'SHARED_CONFIG_SAVE_FAILED', 'SHARED_BROWSER_REQUIRED',
@@ -73,6 +74,7 @@ function setTray(enabled) {
 
 const system = {
   openLogin: (url) => shell.openExternal(url),
+  openDesktopThread: (threadId) => shell.openExternal('codex://threads/' + threadId),
   closeCodexClients,
   confirmCloseClients: async () => {
     const polish = manager.store.readSetting('language') === 'pl';

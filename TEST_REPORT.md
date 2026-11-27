@@ -15,7 +15,7 @@ Windows 10 x64 · 27 listopada 2026 · Codex CLI 0.172.0.
 
 Poza testami automatycznymi sprawdzono ścieżkę odświeżania Managera na czterech już zalogowanych profilach oraz odrębnym logowaniu zwykłego CLI, używając tymczasowej bazy Managera. W oknie aplikacji potwierdzono widoczność rzeczywistego odczytu sesji oraz jego czasu resetu. Test nie wysyłał wiadomości ani nie zmieniał logowania. Nie wykonywano testów zdalnego hosta VS Code, zainstalowanego Codex Desktop, TLS i Retry-After, instalacji i odinstalowania systemowego ani testów na macOS/Linux.
 
-## Zrzuty DEMO wydania 0.1.11
+## Publiczne zrzuty trybu DEMO
 
 - [Przegląd](artifacts/screenshots/public/overview.png)
 - [Konta](artifacts/screenshots/public/accounts.png)

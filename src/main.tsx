@@ -28,7 +28,7 @@ type Text = (en: string, pl: string) => string;
 type Send = (action: string, data?: Payload) => Promise<unknown>;
 type SharedAction = 'sharedLogin' | 'openProfileDesktop';
 type Overlay = { type: 'profile'; profile?: Profile } | { type: 'remove'; profile: Profile } |
-  { type: 'launch' | 'useAccount'; id: string } | { type: 'shareSession'; id: string; thread: string; target: string } |
+  { type: 'launch' | 'useAccount'; id: string } | { type: 'shareSession'; id: string; thread: string; target: string; client: ClientKey } |
   { type: 'diagnose'; key: ClientKey } | { type: 'command' } | { type: 'clear' } | null;
 const stateText: Record<LimitState | Profile['auth'], [string, string]> = {
   available: ['Available', 'Dostępny'], near: ['Near limit', 'Blisko limitu'], reached: ['Limit reached', 'Osiągnięto limit'],
@@ -143,6 +143,8 @@ function App() {
   const [table, setTable] = useState(false);
   const [query, setQuery] = useState('');
   const [sessionProfile, setSessionProfile] = useState('');
+  const [launchHistory, setLaunchHistory] = useState('');
+  const [sessionRevision, setSessionRevision] = useState(0);
   const [demoSessions, setDemoSessions] = useState(sampleSessions);
   const [activityQuery, setActivityQuery] = useState('');
   const [activityOrder, setActivityOrder] = useState('new');
@@ -162,8 +164,13 @@ function App() {
   demoRef.current = demo;
   languageRef.current = language;
   const cli = !!clients.find((client) => client.key === 'cli')?.supported;
-  const profileLabel = profiles.some((p) => p.id === sessionProfile) ? sessionProfile : selected || profiles[0]?.id || '';
-  const shareTargets = profiles.filter((p) => p.auth === 'signedIn' && p.id !== (sharingSession?.id ?? profileLabel));
+  const profileLabel = profiles.some((p) => p.id === sessionProfile) ? sessionProfile : 'all';
+  const shareTargets = profiles.filter((p) => p.auth === 'signedIn');
+  const availableSessionClients = {
+    cli,
+    ide: cli && clients.some((client) => client.key === 'ide' && client.detected && !!client.extension),
+    desktop: cli && clients.some((client) => client.key === 'desktop' && client.detected),
+  };
   const limitCount = profiles.filter((p) => p.state === 'reached').length;
   const availableCount = profiles.filter((p) => ['available', 'near'].includes(p.state)).length;
   const signedCount = profiles.filter((p) => p.auth === 'signedIn').length;
@@ -242,8 +249,9 @@ function App() {
       case 'refresh': next.lastSync = now; next.profiles = profiles.map((p) => p.windows.length ? { ...p, updated: now } : p); kind = 'synced'; break;
       case 'scan': next.lastScan = now; kind = 'diagnostics'; break;
       case 'security': next.security = { at: now, renderer: true, profilePaths: false, credentialSystem: false, localOrigin: true, permissions: null }; kind = 'securityChecked'; break;
-      case 'sessions': return { items: data.id === 'demo-0' ? demoSessions : [], more: false };
-      case 'shareSession': showToast(t('Simulated session handoff', 'Symulacja przekazania sesji')); return { truncated: false };
+      case 'sessions': return { items: data.id === 'demo-0' ? demoSessions : data.id === 'all'
+        ? demoSessions.map((row) => ({ ...row, source: 'demo-0' })) : [], more: false };
+      case 'shareSession': showToast(t('Simulated opening a shared conversation', 'Symulacja otwarcia wspólnej rozmowy')); return true;
       case 'closeCodexClients': showToast(t('Simulated closing Codex processes', 'Symulacja zamknięcia procesów Codexa')); return true;
       case 'favorite': {
         const items = demoSessions.map((s) => s.id === data.thread ? { ...s, favorite: !s.favorite } : s);
@@ -294,10 +302,9 @@ function App() {
       if (action === 'closeCodexClients' && value === true) {
         showToast(tr('Codex processes are closed. Choose an application to open with this account.', 'Procesy Codexa są zamknięte. Wybierz aplikację, którą chcesz otworzyć z tym kontem.'));
       }
-      if (action === 'shareSession') {
-        const { truncated } = value as { truncated: boolean };
-        showToast(tr('Context copied. Paste it into the new CLI session.', 'Skopiowano kontekst. Wklej go do nowej sesji CLI.')
-          + (truncated ? tr(' It contains an excerpt of the recent messages.', ' Zawiera fragment ostatnich wiadomości.') : ''));
+      if (action === 'shareSession' && value === true) {
+        showToast(data.key === 'ide' ? tr('Find the conversation in the Codex sidebar in VS Code.', 'Odszukaj rozmowę w panelu Codexa w VS Code.')
+          : tr('Conversation opened on the selected account.', 'Otwarto rozmowę na wybranym koncie.'));
       }
       if (action === 'sharedLogin' && value === true) showToast(tr('Shared sign-in verified for the next launch.', 'Potwierdzono wspólne logowanie dla kolejnego uruchomienia.'));
       return value;
@@ -307,7 +314,13 @@ function App() {
     }
   };
   const add = () => setOverlay({ type: 'profile' });
-  const showLaunch = (id: string) => { setToast(null); setOverlay({ type: 'launch', id }); };
+  const showLaunch = (id: string) => { setToast(null); setLaunchHistory(id); setOverlay({ type: 'launch', id }); };
+  const showSharedSession = (thread: string, source: string, preferred = selected) => {
+    const target = shareTargets.find((p) => p.id === preferred) ?? shareTargets[0];
+    if (!target) return;
+    setToast(null);
+    setOverlay({ type: 'shareSession', id: source, thread, target: target.id, client: 'cli' });
+  };
   const selectAccount = async (id: string) => {
     if (selected !== id && !await send('select', { id })) return;
     setToast(null);
@@ -482,13 +495,9 @@ function App() {
                 : <div className="quiet"><CircleAlert size={16}/>{t('Add a CLI profile and sign in to see account usage.', 'Dodaj profil CLI i zaloguj się, aby sprawdzić limity.')}</div>}
             </div>
           </>}
-          {route === 'Sessions' && <Sessions key={demo ? 'demo' : 'local'} profiles={profiles} profileId={profileLabel}
+          {route === 'Sessions' && <Sessions key={`${demo ? 'demo' : 'local'}-${sessionRevision}`} profiles={profiles} profileId={profileLabel}
             chooseProfile={setSessionProfile} cli={cli} busy={!!busy} send={send} t={t} language={language}
-            onShare={shareTargets.length && profiles.some((p) => p.id === profileLabel && p.auth === 'signedIn') ? (thread) => {
-              setToast(null);
-              setOverlay({ type: 'shareSession', id: profileLabel, thread,
-                target: shareTargets.find((p) => p.id === selected)?.id ?? shareTargets[0].id });
-            } : undefined}/>}
+            onShare={shareTargets.length ? showSharedSession : undefined}/>}
           {route === 'Automation' && <>
             <div className="panel settings-panel"><Section title={t('Profile assignment', 'Przypisanie profilu')}/>
               {selectRow('mode', t('Profile mode', 'Tryb profili'), t('Choose how to set the default for new managed CLI sessions.', 'Wybierz, jak ustawić profil domyślny nowych sesji CLI.'), [
@@ -584,24 +593,36 @@ function App() {
           if (await send(action, { id: usingAccount.id, value: true }) === true) setOverlay(null);
         }}>{t('Authorize shared sign-in in browser', 'Autoryzuj wspólne logowanie w przeglądarce')}</button>}
     </Modal>}
-    {sharingSession && <Modal title={t('Continue on another account', 'Kontynuuj na innym koncie')} close={() => { if (!busy) closeOverlay(); }}>
-      <p>{t('Manager will open a new CLI session in the same folder and copy recent text messages to the clipboard. Paste them into the new session and review them before sending.',
-        'Manager otworzy nową sesję CLI w tym samym folderze i skopiuje ostatnie wiadomości tekstowe do schowka. Wklej je w nowej sesji i przejrzyj przed wysłaniem.')}</p>
+    {sharingSession && <Modal title={t('Open shared conversation', 'Otwórz wspólną rozmowę')} close={() => { if (!busy) closeOverlay(); }}>
+      <p>{t('When the destination uses a different history, Manager saves a linked copy of the text messages there.',
+        'Jeśli miejsce docelowe ma osobną historię, Manager zapisze w niej powiązaną kopię wiadomości tekstowych.')}</p>
       <label className="form-field">{t('Target account', 'Konto docelowe')}
-        <select value={sharingSession.target} disabled={!!busy}
+        <select aria-label={t('Target account', 'Konto docelowe')} value={sharingSession.target} disabled={!!busy}
           onChange={(event) => setOverlay({ ...sharingSession, target: event.target.value })}>
           {shareTargets.map((p) => <option key={p.id} value={p.id}>{[p.name, p.email].filter(Boolean).join(' · ')}</option>)}
         </select>
       </label>
+      <label className="form-field">{t('Open in', 'Otwórz w')}
+        <select aria-label={t('Open in', 'Otwórz w')} value={sharingSession.client} disabled={!!busy}
+          onChange={(event) => setOverlay({ ...sharingSession, client: event.target.value as ClientKey })}>
+          {(['cli', 'ide', 'desktop'] as const).map((client) => <option key={client} value={client} disabled={!availableSessionClients[client]}>
+            {client === 'ide' ? 'VS Code' : clientNames[client]}
+          </option>)}
+        </select>
+      </label>
+      {sharingSession.client === 'desktop' && <p>{t('Codex Desktop uses the account currently authorized for shared sign-in.', 'Codex Desktop korzysta z konta autoryzowanego we wspólnym logowaniu.')}</p>}
       {toast?.error && <p className="picker-error" role="alert">{toast.text}</p>}
       <div className="modal-actions">
         <button className="btn" disabled={!!busy} onClick={closeOverlay}>{t('Cancel', 'Anuluj')}</button>
-        <button className="btn primary" disabled={!!busy || !shareTargets.some((p) => p.id === sharingSession.target)}
+        <button className="btn primary" disabled={!!busy || !availableSessionClients[sharingSession.client] || !shareTargets.some((p) => p.id === sharingSession.target)}
           onClick={async () => {
             setToast(null);
-            const { id, thread, target } = sharingSession;
-            if (await send('shareSession', { id, thread, target })) setOverlay(null);
-          }}>{t('Copy context and open CLI', 'Skopiuj kontekst i otwórz CLI')}</button>
+            const { id, thread, target, client } = sharingSession;
+            if (await send('shareSession', { id, thread, target, key: client })) {
+              setSessionRevision((revision) => revision + 1);
+              setOverlay(null);
+            }
+          }}>{t('Open conversation', 'Otwórz rozmowę')}</button>
       </div>
     </Modal>}
     {launchingProfile && <Modal title={t('Open Codex CLI', 'Otwórz Codex CLI')} close={closeOverlay} wide>
@@ -611,9 +632,12 @@ function App() {
       <button className="btn primary fresh-session" disabled={!!busy} onClick={() => void launchFromDialog(launchingProfile.id)}>
         <Plus size={17}/>{t('Start a new session', 'Rozpocznij nową sesję')}
       </button>
-      <h3 className="picker-heading">{t('Resume a session from this profile', 'Wznów sesję tego profilu')}</h3>
-      <Sessions key={launchingProfile.id} profiles={profiles} profileId={launchingProfile.id} chooseProfile={setSessionProfile} cli={cli}
-        busy={!!busy} send={send} t={t} language={language} onResume={(thread) => void launchFromDialog(launchingProfile.id, thread)}/>
+      <h3 className="picker-heading">{t('Resume a saved session', 'Wznów zapisaną sesję')}</h3>
+      <Sessions key={launchingProfile.id} profiles={profiles} profileId={launchHistory || launchingProfile.id} chooseProfile={setLaunchHistory} cli={cli}
+        busy={!!busy} send={send} t={t} language={language} onResume={(thread, source) => {
+          if (source === launchingProfile.id) void launchFromDialog(launchingProfile.id, thread);
+          else showSharedSession(thread, source, launchingProfile.id);
+        }}/>
       <div className="picker-footer">
         <button className="text-btn" disabled={!!busy} onClick={() => void launchFromDialog(launchingProfile.id, undefined, true)}>
           <Terminal size={15}/>{t('Open standard CLI history', 'Otwórz historię zwykłego CLI')}<ArrowUpRight size={14}/>

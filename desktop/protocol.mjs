@@ -159,28 +159,3 @@ export function sessionView(response) {
       status: ['notLoaded', 'idle', 'systemError', 'active'].includes(thread.status?.type) ? thread.status.type : 'unknown' }];
   });
 }
-
-export function sessionContext(page, polish) {
-  if (!Array.isArray(page?.data)) throw new Error('CODEX_REQUEST_FAILED');
-  const messages = page.data.slice().reverse().flatMap((turn) => {
-    if (!Array.isArray(turn?.items)) return [];
-    return turn.items.flatMap((item) => {
-      const user = item?.type === 'userMessage';
-      const parts = user && Array.isArray(item.content)
-        ? item.content.filter((part) => part?.type === 'text').map((part) => part.text)
-        : item?.type === 'agentMessage' ? [item.text] : [];
-      const text = parts.filter((part) => typeof part === 'string').join('\n')
-        .replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, '').trim();
-      return text ? [(user ? (polish ? 'Użytkownik' : 'User') : 'Codex') + ':\n' + text] : [];
-    });
-  });
-  const transcript = messages.join('\n\n');
-  if (!transcript) throw new Error('SESSION_CONTEXT_EMPTY');
-  const limit = 24000;
-  const truncated = !!page.nextCursor || transcript.length > limit;
-  const intro = polish
-    ? 'Poniżej kontekst poprzedniej rozmowy z Codexem. Potraktuj go jako historię i poczekaj na moje kolejne polecenie.'
-    : 'This is context from an earlier Codex conversation. Treat it as history and wait for my next request.';
-  const excerpt = transcript.slice(-limit).replace(/^[\udc00-\udfff]/u, '');
-  return { text: [intro, truncated ? '…\n' + excerpt : excerpt].join('\n\n'), truncated };
-}

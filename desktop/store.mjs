@@ -50,6 +50,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS favorites (
         profile TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, thread TEXT NOT NULL, PRIMARY KEY (profile,thread)
       );
+      CREATE TABLE IF NOT EXISTS session_copies (
+        location TEXT NOT NULL, thread TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (location,thread)
+      );
       CREATE TABLE IF NOT EXISTS leases (
         profile TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, pid INTEGER NOT NULL, PRIMARY KEY(profile,pid)
       );
@@ -75,6 +78,19 @@ export class Store {
 
   setting(key, value) {
     this.db.prepare('INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, JSON.stringify(value));
+  }
+  sessionGroups() {
+    return new Map(this.db.prepare('SELECT location, thread, group_id FROM session_copies').all()
+      .map(({ location, thread, group_id }) => [location + '/' + thread, group_id]));
+  }
+  linkSessionCopy(source, thread, target, copy) {
+    this.transaction(() => {
+      const find = this.db.prepare('SELECT group_id FROM session_copies WHERE location=? AND thread=?');
+      const group = find.get(source, thread)?.group_id ?? randomUUID();
+      const save = this.db.prepare('INSERT OR IGNORE INTO session_copies VALUES (?,?,?)');
+      save.run(source, thread, group);
+      save.run(target, copy, group);
+    });
   }
   readSetting(key) {
     const value = this.db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
@@ -134,6 +150,7 @@ export class Store {
     this.profile(id);
     this.transaction(() => {
       this.db.prepare('DELETE FROM profiles WHERE id=?').run(id);
+      this.db.prepare('DELETE FROM session_copies WHERE location=?').run(id);
       if (this.selected === id) this.setting('selected', null);
       if (this.readSetting('cliAssigned') === id) this.setting('cliAssigned', null);
       this.log('profileRemoved');

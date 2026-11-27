@@ -15,6 +15,7 @@ export const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const identifier = /^(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|thr_[a-z0-9]{10,80})$/i;
 export const safeString = (value, max = 200) =>
   typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value);
+const isTable = (value) => value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date);
 
 export async function plainPath(file, directory = false) {
   if (!path.isAbsolute(file) || file.startsWith('\\\\')) throw new Error('UNSAFE_PATH');
@@ -59,7 +60,10 @@ async function checkProfileConfig(file) {
     catch { throw new Error('PROFILE_CONFIG_UNSUPPORTED'); }
     for (const [section, table] of Object.entries(settings)) {
       if (section === 'cli_auth_credentials_store' && table === 'keyring') continue;
-      if (!['tui', 'windows'].includes(section) || !table || typeof table !== 'object' || Array.isArray(table) || table instanceof Date) {
+      if (section === 'projects' && isTable(table) && Object.entries(table).every(([directory, project]) =>
+        safeString(directory, 32767) && path.isAbsolute(directory) && isTable(project)
+        && Object.keys(project).length === 1 && ['trusted', 'untrusted'].includes(project.trust_level))) continue;
+      if (!['tui', 'windows'].includes(section) || !isTable(table)) {
         throw new Error('PROFILE_CONFIG_UNSUPPORTED');
       }
       for (const [key, value] of Object.entries(table)) {

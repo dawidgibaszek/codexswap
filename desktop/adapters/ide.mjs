@@ -30,6 +30,6 @@ export async function detect() {
   return { detected: true, bin, version, extension };
 }
 
-export const open = (bin, { home } = {}) => home
-  ? launch(bin, ['--reuse-window'], { env: { ...process.env, CODEX_HOME: home } })
+export const open = (bin, { home, project } = {}) => home
+  ? launch(bin, project ? ['--reuse-window', project] : ['--reuse-window'], { env: { ...process.env, CODEX_HOME: home } })
   : launch(bin);

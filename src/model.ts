@@ -14,7 +14,7 @@ type StandardUsage = { status: 'error'; error: string } | { status: 'signedOut' 
   updated: number; windows: UsageWindow[]; state: LimitState; blockedScopes: string[];
 };
 export type Client = { key: ClientKey; detected: boolean | null; running: boolean | null; version: string | null; extension: string | null; supported: boolean };
-export type Session = { id: string; name?: string; cwd: string; updatedAt: number; status: string; favorite: boolean; canResume: boolean };
+export type Session = { id: string; source?: string; name?: string; cwd: string; updatedAt: number; status: string; favorite: boolean; canResume: boolean };
 export type Event = { id: string; kind: string; at: number };
 export const settingsDefaults = {
   theme: 'dark', language: 'en', monitoring: false, frequency: 300, retention: 30,
@@ -130,6 +130,9 @@ export const errors: Record<string, [string, string]> = {
   CLI_UNSUPPORTED: ['This operation requires Codex CLI 0.172.0.', 'Ta operacja wymaga Codex CLI 0.172.0.'],
   SESSION_ACTIVE: ['Close this profile’s CLI window before changing its credentials.', 'Zamknij konsolę tego profilu przed zmianą uwierzytelnienia.'],
   SESSION_CONTEXT_EMPTY: ['This session has no saved text messages to share.', 'W tej sesji brakuje zapisanych wiadomości tekstowych do przekazania.'],
+  SESSION_HISTORY_TOO_LARGE: ['This conversation is too large to transfer in one operation.', 'Ta rozmowa jest za duża, aby przenieść ją w jednej operacji.'],
+  SESSION_TRANSFERRED_OPEN_FAILED: ['The copy was saved. Open the destination client and find it in its history.', 'Kopia została zapisana. Otwórz klienta docelowego i odszukaj ją w historii.'],
+  DESKTOP_ACCOUNT_MISMATCH: ['Set shared sign-in to the selected account before opening this conversation in Codex Desktop.', 'Ustaw wspólne logowanie na wybrane konto przed otwarciem tej rozmowy w Codex Desktop.'],
   LOGIN_REQUIRED: ['Sign in to this profile first.', 'Najpierw zaloguj się do tego profilu.'],
   LOGIN_TIMEOUT: ['Sign-in timed out. Start again from the profile menu.', 'Upłynął czas logowania. Ponów próbę z menu profilu.'],
   LOGIN_FAILED: ['Codex reported a sign-in failure.', 'Codex zgłosił błąd logowania.'],

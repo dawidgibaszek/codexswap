@@ -7,6 +7,7 @@ type Page = {
   phase: 'idle' | 'loading' | 'ready' | 'error';
   items: Session[];
   more: boolean;
+  incomplete?: boolean;
 };
 
 const emptyPage: Page = { profile: '', phase: 'idle', items: [], more: false };
@@ -20,8 +21,8 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
   send: (action: string, data?: Payload) => Promise<unknown>;
   t: (en: string, pl: string) => string;
   language: string;
-  onResume?: (id: string) => void;
-  onShare?: (id: string) => void;
+  onResume?: (id: string, source: string) => void;
+  onShare?: (id: string, source: string) => void;
 }) {
   const [page, setPage] = useState<Page>(emptyPage);
   const [query, setQuery] = useState('');
@@ -32,7 +33,7 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
   async function load(more = false) {
     const requested = ++sequence.current;
     setPage({ ...current, profile: profileId, phase: 'loading' });
-    const result = await send('sessions', { id: profileId, value: more }) as Pick<Page, 'items' | 'more'> | false;
+    const result = await send('sessions', { id: profileId, value: more }) as Pick<Page, 'items' | 'more' | 'incomplete'> | false;
     if (requested !== sequence.current) return;
     setPage(result ? { ...result, profile: profileId, phase: 'ready' } : { ...current, profile: profileId, phase: 'error' });
   }
@@ -54,14 +55,14 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
 
   return <>
     <div className="toolbar">
-      {!onResume && <label className="select-wrap"><Folder size={15}/><select aria-label={t('Session profile', 'Profil sesji')} value={profileId} onChange={(event) => {
+      <label className="select-wrap"><Folder size={15}/><select aria-label={t('Session profile', 'Profil sesji')} value={profileId} onChange={(event) => {
         sequence.current++;
         setPage(emptyPage);
         chooseProfile(event.target.value);
       }}>
-        {!profiles.length && <option value="">{t('No profiles', 'Brak profili')}</option>}
+        <option value="all">{t('Shared history', 'Wspólna historia')}</option>
         {profiles.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
-      </select></label>}
+      </select></label>
       <button className="btn" disabled={!profileId || !cli || busy || current.phase === 'loading'} onClick={() => void load()}>
         <RefreshCw size={15} className={refreshing ? 'spin' : ''}/>{t('Refresh sessions', 'Odśwież sesje')}
       </button>
@@ -69,26 +70,33 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
       <label className="field-search"><Search size={15}/><input placeholder={t('Find a session…', 'Znajdź sesję…')} value={query} onChange={(e) => setQuery(e.target.value)}/></label>
     </div>
     {current.phase === 'error' && items.length > 0 && <div className="notice"><CircleAlert size={16}/>{t('Refresh failed. Showing the last loaded list.', 'Odświeżanie nie powiodło się. Wyświetlam ostatnią wczytaną listę.')}</div>}
+    {current.incomplete && <div className="notice"><CircleAlert size={16}/>{t('Some account histories could not be loaded.', 'Nie udało się odczytać historii części kont.')}</div>}
     {onResume && profile?.running && items.length > 0 && <p className="quiet">{t('Close this profile’s open CLI windows before resuming a saved session.', 'Zamknij otwarte konsole tego profilu, aby wznowić zapisaną sesję.')}</p>}
-    {items.length ? <div className={'panel sessions-list' + (onResume ? ' picker-results' : '')} aria-busy={refreshing}>{items.map((item) => <div key={item.id}>
-      {onResume ? <Folder size={16} className="muted"/> : <button className="icon-btn" aria-pressed={item.favorite} aria-label={t('Favorite session', 'Ulubiona sesja')} disabled={busy} onClick={async () => {
+    {items.length ? <div className={'panel sessions-list' + (onResume ? ' picker-results' : '')} aria-busy={refreshing}>{items.map((item) => {
+      const source = item.source ?? profileId;
+      const owner = profiles.find((p) => p.id === source);
+      return <div key={source + '/' + item.id}>
+      {onResume || source === 'desktop' ? <Folder size={16} className="muted"/> : <button className="icon-btn" aria-pressed={item.favorite} aria-label={t('Favorite session', 'Ulubiona sesja')} disabled={busy} onClick={async () => {
         const requested = sequence.current;
-        const result = await send('favorite', { id: profileId, thread: item.id }) as Pick<Page, 'items' | 'more'> | false;
-        if (result && requested === sequence.current) setPage({ ...result, profile: profileId, phase: 'ready' });
+        const result = await send('favorite', { id: source, thread: item.id });
+        if (result && requested === sequence.current) {
+          setPage((previous) => ({ ...previous, items: previous.items.map((row) => row === item ? { ...row, favorite: !row.favorite } : row) }));
+        }
       }}><Star size={17} fill={item.favorite ? 'currentColor' : 'none'}/></button>}
       <span className="truncate" title={item.cwd + ' · ' + formatDate(item.updatedAt, language) + ' · ' + item.id}>
         <strong>{item.name || item.cwd.split(/[\\/]/).filter(Boolean).at(-1) || item.cwd}</strong>
-        <small>{item.cwd} · {relative(item.updatedAt, language)} · {onResume ? item.id.slice(-8) : item.status === 'active' ? t('Active', 'Aktywna') : item.status === 'idle' ? t('Idle', 'Bezczynna') : t('Stored', 'Zapisana')}</small></span>
+        <small>{item.source && (source === 'desktop' ? 'Codex Desktop · ' : (owner?.name ?? '') + ' · ')}{item.cwd} · {relative(item.updatedAt, language)} · {onResume ? item.id.slice(-8) : item.status === 'active' ? t('Active', 'Aktywna') : item.status === 'idle' ? t('Idle', 'Bezczynna') : t('Stored', 'Zapisana')}</small></span>
       {!onResume && <>
-        <button className="btn" disabled={busy} onClick={() => void send('folder', { id: profileId, thread: item.id })}><Folder size={15}/>{t('Folder', 'Katalog')}</button>
-        <button className="btn" disabled={busy} onClick={() => void send('copySession', { id: profileId, thread: item.id })}>{t('Copy ID', 'Kopiuj ID')}</button>
+        <button className="btn" disabled={busy} onClick={() => void send('folder', { id: source, thread: item.id })}><Folder size={15}/>{t('Folder', 'Katalog')}</button>
+        <button className="btn" disabled={busy} onClick={() => void send('copySession', { id: source, thread: item.id })}>{t('Copy ID', 'Kopiuj ID')}</button>
       </>}
-      <button className="btn" disabled={!item.canResume || busy || !!profile?.running || item.status === 'active'} onClick={() => {
-        if (onResume) onResume(item.id);
-        else void send('open', { key: 'cli', id: profileId, thread: item.id });
-      }}>{t('Resume', 'Wznów')}<ArrowUpRight size={14}/></button>
-      {onShare && <button className="btn" disabled={busy} onClick={() => onShare(item.id)}>{t('Continue on another account', 'Kontynuuj na innym koncie')}</button>}
-    </div>)}</div> : <div className="empty panel" role="status" aria-busy={refreshing}>
+      {(onResume || source !== 'desktop') && <button className="btn" disabled={(!item.canResume && !onResume) || busy || !!owner?.running || item.status === 'active'} onClick={() => {
+        if (onResume) onResume(item.id, source);
+        else void send('open', { key: 'cli', id: source, thread: item.id });
+      }}>{t('Resume', 'Wznów')}<ArrowUpRight size={14}/></button>}
+      {onShare && <button className="btn" disabled={busy || item.status === 'active'} onClick={() => onShare(item.id, source)}>{t('Open with selected account', 'Otwórz na wybranym koncie')}</button>}
+    </div>;
+    })}</div> : <div className="empty panel" role="status" aria-busy={refreshing}>
       <div className="empty-icon">{current.phase === 'error' ? <CircleAlert size={21}/> : <Folder size={21}/>}</div><strong>{empty}</strong>
     </div>}
     {current.more && <button className="btn demo-actions" disabled={busy || refreshing} onClick={() => void load(true)}>{t('Load more', 'Wczytaj więcej')}</button>}

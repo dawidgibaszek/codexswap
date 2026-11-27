@@ -9,9 +9,11 @@
 
 Ctrl+K otwiera wyszukiwarkę ekranów i profili. W **Settings** możesz przełączyć język i motyw, włączyć zasobnik oraz ustawić retencję historii.
 
-## Kontynuowanie rozmowy CLI na innym koncie
+## Wspólna historia
 
-W **Sesje** wybierz profil źródłowy. **Wznów** otwiera zapisaną sesję na tym profilu. **Kontynuuj na innym koncie** pozwala wybrać drugi zalogowany profil. Manager otworzy nową sesję w katalogu projektu i skopiuje ostatnie wiadomości tekstowe do schowka. Wklej je i sprawdź przed wysłaniem. Dłuższe rozmowy są skracane do najnowszego fragmentu. Oryginał pozostaje w historii profilu źródłowego.
+W **Sesje → Wspólna historia** zobaczysz rozmowy zapisane w zalogowanych profilach, a także w historii Desktop, jeśli jego wspólne logowanie odpowiada dodanemu profilowi. Wybierz **Otwórz na wybranym koncie**, a następnie wskaż konto i aplikację. Lista łączy powiązane kopie rozmowy i pokazuje ostatnio zapisaną wersję.
+
+Jeśli konto lub aplikacja korzysta z innego katalogu, Manager zapisuje w nim powiązaną kopię wiadomości tekstowych i otwiera klienta. Każda kopia ma własny identyfikator Codexa. W VS Code rozmowa jest dostępna w historii panelu Codexa. Desktop korzysta z konta ustawionego we wspólnym logowaniu. Wspólna historia jest dostępna w Managerze i w oknie wyboru sesji CLI.
 
 ## Gdy czat zgłasza wyczerpanie limitu
 

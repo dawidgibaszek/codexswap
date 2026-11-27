@@ -1,5 +1,10 @@
 # Dziennik zmian
 
+## 0.1.12 · 27 listopada 2026
+
+- Manager akceptuje decyzje o zaufaniu do projektu zapisywane przez Codex w konfiguracji profilu.
+- **Wspólna historia** pokazuje rozmowy z profili i grupuje powiązane kopie według ostatniej aktywności. Można otworzyć rozmowę na wybranym koncie w CLI, VS Code lub Codex Desktop.
+
 ## 0.1.11 · 27 listopada 2026
 
 - **Otwórz VS Code z tym kontem** uruchamia zwykłe VS Code z zapisanym profilem Codexa i dotychczasowymi ustawieniami edytora.

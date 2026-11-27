@@ -6,7 +6,8 @@ import { allowedLoginUrl, identifier, plainPath, profileHome, scanProcesses } fr
 import * as cli from './adapters/cli.mjs';
 import * as ide from './adapters/ide.mjs';
 import * as desktop from './adapters/desktop.mjs';
-import { AppServer, accountKey, accountView, limitEvidence, usageState, windowsView, sessionView, sessionContext, workspaceId } from './protocol.mjs';
+import { AppServer, accountKey, accountView, limitEvidence, usageState, windowsView, sessionView, workspaceId } from './protocol.mjs';
+import { forkSession, readSessionMessages } from './session-transfer.mjs';
 import { validSetting } from './store.mjs';
 import { recentSessionUsage } from './session-usage.mjs';
 
@@ -230,6 +231,12 @@ export class Manager extends EventEmitter {
     return true;
   }
 
+  async requireIdeClosed() {
+    const { ide: running } = await scanProcesses();
+    if (running == null) throw new Error('SHARED_PROCESS_SCAN_FAILED');
+    if (running) throw new Error('IDE_ALREADY_RUNNING');
+  }
+
   async workspaceSession(server, current, profile, expected) {
     if (!current?.userId || accountKey({ ...current, workspaceRouting: { chatgptAccountId: profile.workspaceId } }) !== expected) return null;
     try {
@@ -330,7 +337,7 @@ export class Manager extends EventEmitter {
     });
   }
 
-  async openProfileIde(id) {
+  async openProfileIde(id, project) {
     const { detected, bin, extension } = this.clients.ide ?? {};
     if (!detected || !extension) throw new Error('IDE_PROFILE_UNSUPPORTED');
     this.store.profile(id);
@@ -346,10 +353,8 @@ export class Manager extends EventEmitter {
       if (!(await cli.sharedStoreConfig(server, home)).keyring ||
           accountKey(await server.request('account/read', { refreshToken: false })) !== expected) throw new Error('ACCOUNT_MISMATCH');
     }, { useConfiguredStore: true });
-    const { ide: running } = await scanProcesses();
-    if (running == null) throw new Error('SHARED_PROCESS_SCAN_FAILED');
-    if (running) throw new Error('IDE_ALREADY_RUNNING');
-    try { await ide.open(bin, { home }); }
+    await this.requireIdeClosed();
+    try { await ide.open(bin, { home, project }); }
     catch { throw new Error('OPEN_FAILED'); }
     this.store.log('clientOpened');
     return true;
@@ -427,25 +432,80 @@ export class Manager extends EventEmitter {
     return { updated, errors };
   }
 
-  async snapshotSessions(id, more) {
+  async snapshotSessions(id, more, verify = false) {
+    if (id === 'all') return this.snapshotSharedSessions(more);
     this.store.profile(id);
-    const previous = this.sessions.get(id);
-    if (more && !previous?.next) return this.sessionList(id);
+    if (more && !this.sessions.get(id)?.next) return this.sessionList(id);
     await this.rpc(id, async (server) => {
-      const result = await server.request('thread/list', {
-        limit: 25, sortKey: 'updated_at', sortDirection: 'desc', modelProviders: [], currentAccountOnly: true,
-        sourceKinds: ['cli', 'vscode', 'exec', 'appServer'],
-        ...(more ? { cursor: previous.next } : {}),
-      });
-      if (!Array.isArray(result?.data)) throw new Error('CODEX_REQUEST_FAILED');
-      const moreItems = sessionView(result);
-      const combined = more ? [...previous.items, ...moreItems] : moreItems;
-      const items = [...new Map(combined.map((item) => [item.id, item])).values()];
-      const next = typeof result?.nextCursor === 'string' && result.nextCursor.length <= 8192
-        && (!more || previous.next !== result.nextCursor) ? result.nextCursor : null;
-      this.sessions.set(id, { items, next });
+      if (verify && await this.checkLogin(server, id) !== 'signedIn') throw new Error('LOGIN_REQUIRED');
+      await this.collectSessions(id, server, more);
     }, true);
     return this.sessionList(id);
+  }
+
+  async collectSessions(id, server, more, owner) {
+    const previous = this.sessions.get(id);
+    const append = more && previous?.owner === owner && !!previous?.next;
+    const result = await server.request('thread/list', {
+      limit: 25, sortKey: 'updated_at', sortDirection: 'desc', modelProviders: [], currentAccountOnly: true,
+      sourceKinds: ['cli', 'vscode', 'exec', 'appServer'],
+      ...(append ? { cursor: previous.next } : {}),
+    });
+    if (!Array.isArray(result?.data)) throw new Error('CODEX_REQUEST_FAILED');
+    const received = sessionView(result);
+    const combined = append ? [...previous.items, ...received] : received;
+    const items = [...new Map(combined.map((item) => [item.id, item])).values()];
+    const next = typeof result?.nextCursor === 'string' && result.nextCursor.length <= 8192
+      && (!append || previous.next !== result.nextCursor) ? result.nextCursor : null;
+    this.sessions.set(id, { items, next, owner });
+  }
+
+  async withDesktopHistory(target, callback) {
+    const home = await cli.sharedCliHome(this.root, false);
+    if (path.relative(home, path.join(homedir(), '.codex')) !== '') throw new Error('DESKTOP_HOME_MISMATCH');
+    return this.withServer(home, async (server) => {
+      await cli.sharedStoreConfig(server, home, false);
+      const identity = accountKey(await server.request('account/read', { refreshToken: false }));
+      const owner = target ?? this.store.profiles.find((profile) => profile.auth === 'signedIn' && this.store.identity(profile.id) === identity)?.id;
+      if (!identity || !owner || this.store.identity(owner) !== identity) throw new Error('DESKTOP_ACCOUNT_MISMATCH');
+      return callback(server, home, owner);
+    }, { shared: true, useConfiguredStore: true });
+  }
+
+  async snapshotSharedSessions(more) {
+    const profiles = this.store.profiles.filter((profile) => profile.auth === 'signedIn');
+    const pages = [];
+    let incomplete = false;
+    for (const { id } of profiles) {
+      try {
+        const page = await this.snapshotSessions(id, more && this.sessions.has(id), true);
+        pages.push([id, page]);
+      } catch { incomplete = true; }
+    }
+    if (this.clients.desktop?.detected) {
+      try {
+        await this.withDesktopHistory(undefined, (server, _home, owner) => {
+          const previous = this.sessions.get('desktop');
+          if (more && previous?.owner === owner && !previous.next) return;
+          return this.collectSessions('desktop', server, more, owner);
+        });
+        pages.push(['desktop', this.sessionList('desktop')]);
+      } catch {
+        this.sessions.delete('desktop');
+      }
+    }
+    const groups = this.store.sessionGroups();
+    const rows = pages.flatMap(([source, page]) => page.items.map((item) => ({ ...item, source })))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const seen = new Set();
+    const items = rows.filter((item) => {
+      const key = item.source + '/' + item.id;
+      const group = groups.get(key) ?? key;
+      if (seen.has(group)) return false;
+      seen.add(group);
+      return true;
+    });
+    return { items, more: pages.some(([, page]) => page.more), incomplete };
   }
 
   sessionList(id) {
@@ -454,21 +514,59 @@ export class Manager extends EventEmitter {
     return { items: items.map(({ resumeId, ...item }) => ({ ...item, canResume: !!resumeId, favorite: favorites.has(item.id) })), more: !!next };
   }
 
-  async shareSession(id, target, thread) {
-    if (id === target || !identifier.test(thread)) throw new Error('INVALID_INPUT');
+  async shareSession(id, target, thread, client = 'cli') {
+    if (!identifier.test(thread) || !Object.hasOwn(adapters, client)) throw new Error('INVALID_INPUT');
     if (this.store.profile(target).auth !== 'signedIn') throw new Error('LOGIN_REQUIRED');
-    const session = this.sessions.get(id)?.items.find((item) => item.id === thread);
-    if (!session) throw new Error('SESSION_MISSING');
-    const { text, truncated } = await this.rpc(id, async (server) => {
-      if (await this.checkLogin(server, id) !== 'signedIn') throw new Error('LOGIN_REQUIRED');
-      const page = await server.request('thread/turns/list', {
-        threadId: session.id, limit: 12, sortDirection: 'desc', itemsView: 'summary',
-      });
-      return sessionContext(page, this.store.readSetting('language') === 'pl');
-    }, true);
-    await this.openCliSession(target, session.cwd);
-    this.system.copyText(text);
-    return { truncated };
+    if (client === 'cli' && this.store.pid(target)) throw new Error('SESSION_ACTIVE');
+    if (client === 'desktop' && !this.clients.desktop?.detected) throw new Error('CLIENT_MISSING');
+    if (client === 'ide' && !this.clients.ide?.extension) throw new Error('IDE_PROFILE_UNSUPPORTED');
+    const source = this.sessions.get(id);
+    const session = source?.items.find((item) => item.id === thread);
+    if (!session || (id === 'desktop' && !source.owner)) throw new Error('SESSION_MISSING');
+    if (session.status === 'active') throw new Error('SESSION_ACTIVE');
+    if (client === 'ide') await this.requireIdeClosed();
+    const project = await plainPath(await realpath(session.cwd), true);
+    const destination = client === 'desktop' ? 'desktop' : target;
+    const copied = id !== destination;
+    let openId = session.id;
+    if (copied) {
+      const messages = id === 'desktop'
+        ? await this.withDesktopHistory(source.owner, (server) => readSessionMessages(server, thread))
+        : await this.rpc(id, async (server) => {
+          if (await this.checkLogin(server, id) !== 'signedIn') throw new Error('LOGIN_REQUIRED');
+          return readSessionMessages(server, thread);
+        }, true);
+      const save = (server, home) => forkSession(server, home, project, messages, session.name);
+      if (client === 'desktop') {
+        openId = await this.withDesktopHistory(target, save);
+      } else {
+        const home = await profileHome(this.root, target);
+        openId = await this.rpc(target, async (server) => {
+          if (await this.checkLogin(server, target) !== 'signedIn') throw new Error('LOGIN_REQUIRED');
+          return save(server, home);
+        });
+      }
+      this.store.linkSessionCopy(id, thread, destination, openId);
+      this.sessions.delete(destination);
+    } else if (client === 'desktop') {
+      if (source.owner !== target) throw new Error('DESKTOP_ACCOUNT_MISMATCH');
+      await this.withDesktopHistory(target, () => {});
+    }
+    try {
+      if (client === 'desktop') await this.system.openDesktopThread(openId);
+      else if (client === 'ide') await this.openProfileIde(target, project);
+      else {
+        const resumeId = copied ? openId : session.resumeId;
+        if (!resumeId) throw new Error('SESSION_MISSING');
+        await this.openCliSession(target, project, resumeId);
+      }
+    } catch (error) {
+      if (copied && ['OPEN_FAILED', 'IDE_ALREADY_RUNNING', 'SESSION_ACTIVE', 'ENOENT', 'EACCES'].includes(error.code ?? error.message)) {
+        throw new Error('SESSION_TRANSFERRED_OPEN_FAILED');
+      }
+      throw error;
+    }
+    return true;
   }
 
   async openClient(key, id, thread) {
@@ -595,7 +693,7 @@ export class Manager extends EventEmitter {
         return true;
       },
       sessions: () => this.snapshotSessions(id, value === true),
-      shareSession: () => this.shareSession(id, target, thread),
+      shareSession: () => this.shareSession(id, target, thread, key),
       folder: async () => {
         const entry = this.sessions.get(id)?.items.find((item) => item.id === thread);
         if (!entry) throw new Error('SESSION_MISSING');

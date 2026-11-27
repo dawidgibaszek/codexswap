@@ -10,4 +10,6 @@ Ochrona SQLite na poziomie pliku zależy od systemu i szyfrowania dysku. Wyczysz
 
 Lista sesji wyświetla tytuł zwrócony przez Codexa, jeśli jest dostępny. Tytuły służą do wyszukiwania w bieżącym oknie. Manager nie zapisuje ich w SQLite ani w logach.
 
+Po wybraniu innego miejsca docelowego Manager przekazuje Codexowi wiadomości tekstowe wybranej rozmowy przez tymczasowy plik w lokalnym katalogu docelowym. Docelowy Codex zapisuje nowy wątek. Manager usuwa plik tymczasowy po operacji. SQLite przechowuje identyfikatory powiązanych wątków i miejsc zapisu.
+
 Pełne odświeżenie odczytuje również bieżące logowanie zwykłego CLI oraz lokalne pomiary limitów z katalogu `sessions` w jego katalogu stanu. Manager czyta nagłówek i końcowy fragment pliku, a do interfejsu przekazuje identyfikatory sesji i przestrzeni oraz metadane okien limitów. Treść rozmowy nie trafia do interfejsu, logu ani SQLite. Odczyt wspólnego konta i pomiary z sesji pozostają w pamięci Managera.

@@ -6,7 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Store, validSetting } from '../desktop/store.mjs';
-import { AppServer, accountKey, accountView, limitEvidence, sessionContext, sessionView, usageState, windowsView } from '../desktop/protocol.mjs';
+import { AppServer, accountKey, accountView, limitEvidence, sessionView, usageState, windowsView } from '../desktop/protocol.mjs';
+import { readSessionMessages } from '../desktop/session-transfer.mjs';
 import { allowedLoginUrl, codexEnvironment, profileHome, runFile, uuid } from '../desktop/platform.mjs';
 import { Manager } from '../desktop/service.mjs';
 import { recentSessionUsage } from '../desktop/session-usage.mjs';
@@ -98,7 +99,10 @@ test('Windows CLI preferences allow refresh and extra profile settings produce a
     await writeFile(file, '[tui]\nscreen_reader_detection_done = true\n[windows]\nsandbox = "' + sandbox + '"\n');
     assert.deepEqual(await manager.refresh(id), { updated: 1, errors: 0 });
   }
+  const project = '[projects.' + JSON.stringify(path.join(root, 'example project')) + ']\n';
   for (const config of ['[windows]\nsandbox="custom"', '[tui]\nscreen_reader_detection_done="true"',
+    project + 'trust_level="custom"', project + 'trust_level="trusted"\nextra=true',
+    '[projects.relative]\ntrust_level="trusted"',
     '[windows]\nsandbox="elevated"\n[tui.extra]\nx=1', 'chatgpt_base_url="https://example.invalid"', '[tui']) {
     await writeFile(file, config);
     assert.deepEqual(await manager.refresh(id), { updated: 0, errors: 1 });
@@ -106,7 +110,8 @@ test('Windows CLI preferences allow refresh and extra profile settings produce a
     assert.equal(store.profiles[0].state, 'stale');
   }
   assert.equal(calls, 2);
-  await writeFile(file, '# Written by Codex\nwindows.sandbox = "elevated"\n');
+  await writeFile(file, '# Written by Codex\nwindows.sandbox = "elevated"\ncli_auth_credentials_store = "keyring"\n'
+    + project + 'trust_level="trusted"\n[projects.' + JSON.stringify(path.join(root, 'other project')) + ']\ntrust_level="untrusted"\n');
   assert.deepEqual(await manager.refresh(id), { updated: 1, errors: 0 });
   assert.equal(store.profile(id).error, null);
 });
@@ -223,21 +228,21 @@ test('protocol projection excludes supplied secrets and rejects invalid sessions
     [{ id: 'ded0ad52-8dae-450a-9df4-6294ddca3f6c', resumeId: 'ded0ad52-8dae-450a-9df4-6294ddca3f6c', cwd: 'C:/test', updatedAt: 100000, status: 'unknown' }]);
 });
 
-test('session context includes recent chat text in chronological order', () => {
+test('shared history reads ordered text across pages and ignores other items', async () => {
   const oldest = { type: 'userMessage', content: [{ type: 'text', text: 'First\r\nquestion' }, { type: 'image', url: 'image-data' }] };
   const latest = { type: 'agentMessage', text: '\x1bAnswer' };
-  const page = { nextCursor: 'older', data: [
-    { items: [latest] },
-    { items: [oldest, { type: 'commandExecution', aggregatedOutput: 'tool-data' }] },
-  ] };
-  const context = sessionContext(page, false);
-  assert.equal(context.truncated, true);
-  assert.ok(context.text.endsWith('User:\nFirst\nquestion\n\nCodex:\nAnswer'));
-  assert.doesNotMatch(context.text, /image-data|tool-data|\x1b/);
-  assert.throws(() => sessionContext({ data: [{ items: [{ type: 'reasoning' }] }] }, false), /SESSION_CONTEXT_EMPTY/);
-  const long = sessionContext({ data: [{ items: [{ type: 'agentMessage', text: 'x'.repeat(25000) + 'end' }] }] }, true);
-  assert.equal(long.truncated, true);
-  assert.ok(long.text.length < 24200 && long.text.endsWith('end'));
+  const server = { request: async (method, { sortDirection, cursor }) => {
+    assert.equal(method, 'thread/turns/list');
+    assert.equal(sortDirection, 'asc');
+    return cursor
+      ? { data: [{ items: [latest] }], nextCursor: null }
+      : { data: [{ items: [oldest, { type: 'commandExecution', aggregatedOutput: 'tool-data' }] }], nextCursor: 'next' };
+  } };
+  assert.deepEqual(await readSessionMessages(server, 'fixture'), [
+    { role: 'user', text: 'First\nquestion' }, { role: 'assistant', text: 'Answer' },
+  ]);
+  await assert.rejects(readSessionMessages({ request: async () => ({ data: [] }) }, 'fixture'), /SESSION_CONTEXT_EMPTY/);
+  await assert.rejects(readSessionMessages({ request: async () => ({ data: [], nextCursor: 'next' }) }, 'fixture'), /CODEX_REQUEST_FAILED/);
 });
 
 test('mock app-server handles handshake, sanitized failures and timeouts', async (t) => {
@@ -358,7 +363,7 @@ test('local Codex lists the most recently updated sessions in the correct profil
   const root = await temp(t);
   const db = new Store(':memory:');
   const handoff = [];
-  const manager = new Manager(db, root, { copyText: (text) => handoff.push(text) });
+  const manager = new Manager(db, root, { copyText: () => assert.fail('Sharing should not use the clipboard') });
   manager.clients = { cli: installed };
   const id = db.add(profile);
   const emptyId = db.add({ ...profile, name: 'Other account' });
@@ -390,23 +395,56 @@ test('local Codex lists the most recently updated sessions in the correct profil
     assert.deepEqual(await manager.run('sessions', { id: emptyId }), { items: [], more: false });
     assert.equal(JSON.stringify(page).includes('Synthetic turn'), false);
     await assert.rejects(manager.run('shareSession', { id, target: emptyId, thread: newer }), /LOGIN_REQUIRED/);
-    db.applyAccount(emptyId, { auth: 'signedIn', email: 'fixture@example.com', plan: 'plus' }, Date.now());
+    for (const owner of [id, emptyId]) db.applyAccount(owner, { auth: 'signedIn', email: 'fixture@example.com', plan: 'plus' }, Date.now());
     manager.checkLogin = async (_server, source) => {
-      assert.equal(source, id);
+      if (source !== id) throw new Error('ACCOUNT_MISMATCH');
+      return 'signedIn';
+    };
+    await assert.rejects(manager.run('shareSession', { id, target: emptyId, thread: newer }), /ACCOUNT_MISMATCH/);
+    assert.deepEqual(handoff, []);
+    assert.deepEqual(await manager.run('sessions', { id: emptyId }), { items: [], more: false });
+    manager.checkLogin = async (_server, source) => {
+      assert.ok([id, emptyId].includes(source));
       return 'signedIn';
     };
     manager.openCliSession = async (...args) => { handoff.push(args); };
-    await assert.rejects(manager.run('shareSession', { id: emptyId, target: emptyId, thread: newer }), /INVALID_INPUT/);
     await assert.rejects(manager.run('shareSession', { id, target: emptyId, thread: 'ded0ad52-8dae-450a-9df4-000000000000' }), /SESSION_MISSING/);
-    const openCliSession = manager.openCliSession;
-    manager.openCliSession = async () => { throw new Error('ACCOUNT_MISMATCH'); };
-    await assert.rejects(manager.run('shareSession', { id, target: emptyId, thread: newer }), /ACCOUNT_MISMATCH/);
-    assert.deepEqual(handoff, []);
-    manager.openCliSession = openCliSession;
-    assert.deepEqual(await manager.run('shareSession', { id, target: emptyId, thread: newer }), { truncated: false });
-    assert.deepEqual(handoff[0], [emptyId, root]);
-    assert.match(handoff[1], /User:\nSynthetic turn/);
-    assert.match(handoff[1], /Codex:\nSynthetic response/);
+    assert.equal(await manager.run('shareSession', { id, target: emptyId, thread: newer }), true);
+    const [destination, project, copyId] = handoff[0];
+    assert.equal(destination, emptyId);
+    assert.equal(project, root);
+    assert.notEqual(copyId, newer);
+    const targetSessions = await manager.run('sessions', { id: emptyId });
+    assert.equal(targetSessions.items[0].id, copyId);
+    await manager.rpc(emptyId, async (server) => {
+      const messages = await readSessionMessages(server, copyId);
+      assert.deepEqual(messages.map(({ text }) => text), ['Synthetic turn', 'Synthetic response']);
+      const resumed = await server.request('thread/resume', { threadId: copyId, excludeTurns: true });
+      assert.equal(resumed.thread.id, copyId);
+    });
+    const shared = await manager.run('sessions', { id: 'all' });
+    assert.deepEqual(shared.items.map(({ id }) => id), [copyId, older]);
+    manager.clients.ide = { detected: true, extension: 'fixture' };
+    manager.requireIdeClosed = async () => {};
+    manager.openProfileIde = async (...args) => { handoff.push(args); };
+    assert.equal(await manager.run('shareSession', { id: emptyId, target: emptyId, thread: copyId, key: 'ide' }), true);
+    assert.deepEqual(handoff[1], [emptyId, root]);
+
+    const desktopHome = await mkdir(path.join(root, 'desktop-fixture'), { recursive: true });
+    manager.clients.desktop = { detected: true };
+    manager.withDesktopHistory = (requested, callback) => {
+      assert.ok(requested === undefined || requested === emptyId);
+      return manager.withServer(desktopHome, (server) => callback(server, desktopHome, emptyId));
+    };
+    manager.system.openDesktopThread = async (id) => { handoff.push(id); };
+    assert.equal(await manager.run('shareSession', { id: emptyId, target: emptyId, thread: copyId, key: 'desktop' }), true);
+    const desktopCopy = handoff[2];
+    assert.notEqual(desktopCopy, copyId);
+    await manager.withServer(desktopHome, async (server) => {
+      assert.deepEqual((await readSessionMessages(server, desktopCopy)).map(({ text }) => text), ['Synthetic turn', 'Synthetic response']);
+    });
+    assert.equal(db.sessionGroups().get('desktop/' + desktopCopy), db.sessionGroups().get(id + '/' + newer));
+    assert.equal((await manager.run('sessions', { id: 'all' })).items.length, 2);
   } finally { db.db.close(); }
 });
 
