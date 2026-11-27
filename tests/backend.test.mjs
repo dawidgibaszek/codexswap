@@ -394,6 +394,51 @@ test('copying a profile sign-in link keeps the same local OAuth attempt open', {
   assert.deepEqual(calls, ['account/login/start', 'account/login/cancel']);
 });
 
+test('device sign-in uses an official verification address and verifies the selected profile after completion', { timeout: 5000 }, async () => {
+  const db = new Store(':memory:');
+  const id = db.add(profile);
+  const url = 'https://auth.openai.com/codex/device';
+  const code = 'TEST-1234';
+  const clipboard = [];
+  const workspace = '23337aff-0929-4be7-ab38-e3e1971d42a0';
+  const manager = new Manager(db, '', { copyText: (value) => clipboard.push(value),
+    openLogin: () => assert.fail('Device sign-in should not open a browser') });
+  const server = new EventEmitter();
+  server.request = async (method, params) => {
+    if (method === 'account/login/start') {
+      assert.deepEqual(params, { type: 'chatgptDeviceCode' });
+      return { type: 'chatgptDeviceCode', loginId: 'fixture', verificationUrl: url, userCode: code };
+    }
+    if (method === 'account/read') return {
+      account: { type: 'chatgpt', email: 'fixture@example.com', planType: 'plus' },
+      workspaceRouting: { chatgptAccountId: workspace },
+    };
+    assert.equal(method, 'account/login/cancel');
+  };
+  manager.rpc = async (profile, callback) => { assert.equal(profile, id); return callback(server); };
+  let showDevice;
+  const ready = new Promise((resolve) => { showDevice = resolve; });
+  manager.on('change', ({ login }) => { if (login?.stage === 'device') showDevice(); });
+  const signingIn = manager.run('deviceLogin', { id });
+  try {
+    await Promise.race([ready, signingIn]);
+    assert.deepEqual(manager.view().login.device, { code, url });
+    assert.equal(await manager.run('copyDeviceLogin', { id, key: 'url' }), true);
+    assert.equal(await manager.run('copyDeviceLogin', { id, key: 'code' }), true);
+    assert.deepEqual(clipboard, [url, code]);
+    server.emit('login', { loginId: 'fixture', success: true });
+    assert.equal(await signingIn, true);
+    assert.equal(db.profile(id).auth, 'signedIn');
+    assert.equal(db.profile(id).workspaceId, workspace);
+    assert.equal(manager.view().login, null);
+    await assert.rejects(manager.run('copyDeviceLogin', { id, key: 'code' }), /INVALID_INPUT/);
+  } finally {
+    await manager.run('cancelLogin');
+    await signingIn.catch(() => {});
+    db.db.close();
+  }
+});
+
 test('closing Codex processes requires confirmation and reports remaining clients', async (t) => {
   const store = new Store(':memory:');
   t.after(() => store.db.close());

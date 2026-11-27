@@ -61,6 +61,16 @@ test('unsigned profile offers to copy its sign-in link next to sign in', async (
           sendSnapshot({ ...initial, busy: 'login', login: { profile: data.id, stage: 'copied', target: 'profile' } });
           return {};
         }
+        if (action === 'cancelLogin') {
+          sendSnapshot(initial);
+          return {};
+        }
+        if (action === 'deviceLogin' && data?.id === 'fixture-0') {
+          sendSnapshot({ ...initial, busy: 'login', login: { profile: data.id, stage: 'device', target: 'profile',
+            device: { url: 'https://auth.openai.com/codex/device', code: 'TEST-1234' } } });
+          return {};
+        }
+        if (action === 'copyDeviceLogin' && data?.id === 'fixture-0' && data.key === 'code') return { value: true };
         return { error: 'INVALID_INPUT' };
       },
     };
@@ -70,6 +80,12 @@ test('unsigned profile offers to copy its sign-in link next to sign in', async (
   await expect(profile.getByRole('button', { name: 'Zaloguj', exact: true })).toBeVisible();
   await profile.getByRole('button', { name: 'Kopiuj link', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Skopiowano link.');
+  await page.getByRole('button', { name: 'Anuluj', exact: true }).click();
+  await profile.getByRole('button', { name: 'Inny komputer', exact: true }).click();
+  await expect(page.getByText('https://auth.openai.com/codex/device', { exact: true })).toBeVisible();
+  await expect(page.getByText('TEST-1234', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Kopiuj kod', exact: true }).click();
+  await expect(page.getByText('Skopiowano kod urządzenia.', { exact: true })).toBeVisible();
 });
 
 test('sessions open separate chat tabs and keep drafts with their account', async ({ page }, testInfo) => {

@@ -1,5 +1,9 @@
 # Dziennik zmian
 
+## 0.1.22 · 27 listopada 2026
+
+- Opcja **Inny komputer** na karcie konta pozwala potwierdzić logowanie Codexa z drugiego urządzenia przy użyciu jednorazowego kodu.
+
 ## 0.1.21 · 27 listopada 2026
 
 - Przycisk **Kopiuj link** obok **Zaloguj** na karcie konta pozwala otworzyć logowanie Codexa w wybranej przeglądarce na tym komputerze.

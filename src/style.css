@@ -172,6 +172,12 @@ input[role=switch]:checked:after{transform:translateX(15px);background:white}
 input[role=switch]:disabled{opacity:.46;cursor:default}
 .notice{border:1px solid color-mix(in srgb,var(--brand) 24%,var(--border));background:color-mix(in srgb,var(--brand) 8%,var(--panel));display:flex;align-items:center;gap:8px;border-radius:8px;padding:8px 11px;color:var(--accent);font-size:12px}
 .login-notice{margin-bottom:12px}.login-notice span{flex:1}
+.device-login{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}
+.device-login>[role=status],.device-login-fields{grid-column:1}
+.device-login>button{grid-column:2;grid-row:1;justify-self:end}
+.device-login-fields{display:grid;grid-template-columns:minmax(0,max-content) max-content;gap:6px 10px;align-items:center}
+.device-login-fields code{overflow-wrap:anywhere}
+.device-login-fields .device-code{font-size:16px;font-weight:650;letter-spacing:.08em}
 .after-list-actions{margin-top:12px}
 .muted{color:var(--muted)}
 .sessions-list>div{display:flex;align-items:center;gap:7px;padding:8px 10px;border-bottom:1px solid var(--border)}

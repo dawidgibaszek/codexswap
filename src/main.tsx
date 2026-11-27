@@ -79,8 +79,9 @@ function ProfileMenu({ p, t, send, edit, remove, sessions, launch, cli }: {
     </div>
   </details>;
 }
-function ProfileCard({ p, selected, t, language, send, edit, remove, sessions, launch, select, cli, reorder, loginDisabled }: {
+function ProfileCard({ p, selected, t, language, send, edit, remove, sessions, launch, select, cli, reorder, loginDisabled, loginBusy }: {
   p: Profile; selected: boolean; t: Text; language: string; send: Send; edit: () => void; remove: () => void; sessions: () => void; launch: () => void; select: () => void; cli: boolean; reorder?: boolean; loginDisabled: boolean;
+  loginBusy: boolean;
 }) {
   const status = p.auth === 'reauth' ? 'reauth' : p.state;
   return <article className={'panel profile-card' + (selected ? ' selected' : '')} draggable={reorder}
@@ -103,6 +104,8 @@ function ProfileCard({ p, selected, t, language, send, edit, remove, sessions, l
       {p.auth !== 'signedIn' ? <div className="profile-login-actions">
         <button disabled={loginDisabled} className="text-btn" title={t('Copy sign-in link', 'Skopiuj link do logowania')}
           onClick={() => void send('copyLoginLink', { id: p.id })}><Copy size={13}/>{t('Copy link', 'Kopiuj link')}</button>
+        <button disabled={loginDisabled || loginBusy} className="text-btn" title={t('Sign in with a device code', 'Zaloguj się kodem urządzenia')}
+          onClick={() => void send('deviceLogin', { id: p.id })}>{t('Other computer', 'Inny komputer')}</button>
         <button disabled={loginDisabled} className="text-btn" onClick={() => void send('login', { id: p.id })}>{t('Sign in', 'Zaloguj')}<ChevronRight size={13}/></button>
       </div>
         : <button className="text-btn" onClick={select}>{selected ? t('Use account', 'Użyj konta') : t('Select account', 'Wybierz konto')}</button>}</div>
@@ -257,6 +260,10 @@ function App() {
       if (action === 'deleteSession' && value === true) showToast(tr('Local session deleted.', 'Usunięto lokalną sesję.'));
       if (action === 'copySession') showToast(tr('Session ID copied', 'Skopiowano identyfikator sesji'));
       if (action === 'copyLoginLink' && value === true) showToast(tr('Sign-in link copied.', 'Skopiowano link do logowania.'));
+      if (action === 'copyDeviceLogin' && value === true) showToast(data.key === 'code'
+        ? tr('Device code copied.', 'Skopiowano kod urządzenia.')
+        : tr('Sign-in link copied.', 'Skopiowano link do logowania.'));
+      if (action === 'deviceLogin' && value === true) showToast(tr('Account signed in.', 'Zalogowano konto.'));
       if (action === 'closeCodexClients' && value === true) {
         showToast(tr('Codex processes are closed. Choose an application to open with this account.', 'Procesy Codexa są zamknięte. Wybierz aplikację, którą chcesz otworzyć z tym kontem.'));
       }
@@ -314,7 +321,8 @@ function App() {
     if (launched === true) setOverlay((active) => active?.type === 'launch' && active.id === id ? null : active);
   }
   const actions = (p: Profile) => ({ p, selected: p.id === selected, t, language, send, cli,
-    loginDisabled: !cli || p.running || (!!busy && !(login?.target === 'profile' && login.profile === p.id && login.stage !== 'starting')),
+    loginDisabled: !cli || p.running || (!!busy && !(login?.target === 'profile' && login.profile === p.id && ['browser', 'copied'].includes(login.stage))),
+    loginBusy: !!busy,
     edit: () => setOverlay({ type: 'profile', profile: p }), remove: () => setOverlay({ type: 'remove', profile: p }),
     launch: () => showLaunch(p.id),
     select: () => void selectAccount(p.id),
@@ -413,12 +421,31 @@ function App() {
           </div>
         </div>}
         <div className="page-head"><div><h1>{title(route)}</h1><p>{description[route]}</p></div><div className="button-row">{pageActions[route]}</div></div>
-        {login && <div className="notice login-notice" role="status"><RefreshCw className="spin" size={16}/><span>{login.stage === 'copied'
+        {login?.device ? <section className="notice login-notice device-login">
+          <div role="status">
+            <strong>{t('Sign in on another computer', 'Logowanie na innym komputerze')}</strong>
+            <p>{t('Open this address on the other computer, sign in and enter the one-time code. Keep CodexSwap open.',
+              'Otwórz ten adres na drugim komputerze, zaloguj się i wpisz jednorazowy kod. Pozostaw CodexSwap otwarty.')}</p>
+          </div>
+          <div className="device-login-fields">
+            <code>{login.device.url}</code>
+            <button className="btn" onClick={() => void send('copyDeviceLogin', { id: login.profile, key: 'url' })}>
+              <Copy size={13}/>{t('Copy address', 'Kopiuj adres')}
+            </button>
+            <code className="device-code">{login.device.code}</code>
+            <button className="btn" onClick={() => void send('copyDeviceLogin', { id: login.profile, key: 'code' })}>
+              <Copy size={13}/>{t('Copy code', 'Kopiuj kod')}
+            </button>
+          </div>
+          <button className="btn" onClick={() => void send('cancelLogin')}>{t('Cancel', 'Anuluj')}</button>
+        </section> : login && <div className="notice login-notice" role="status"><RefreshCw className="spin" size={16}/><span>{login.stage === 'copied'
           ? t('Sign-in link copied. Open it in a browser on this computer.', 'Skopiowano link. Otwórz go w przeglądarce na tym komputerze.')
           : login.stage === 'browser'
           ? login.target === 'shared' ? t('Choose the indicated account in your browser to update shared Codex sign-in.', 'Wybierz wskazane konto w przeglądarce, aby zmienić wspólne logowanie Codexa.')
             : t('Complete sign-in in your browser.', 'Zakończ logowanie w przeglądarce.')
-          : t('Starting OpenAI sign-in…', 'Uruchamianie logowania OpenAI…')}</span><button className="btn" onClick={() => void send('cancelLogin')}>{t('Cancel', 'Anuluj')}</button></div>}
+          : login.stage === 'verifying' ? t('Verifying the account…', 'Sprawdzanie konta…')
+          : t('Starting OpenAI sign-in…', 'Uruchamianie logowania OpenAI…')}</span>{login.stage !== 'verifying' &&
+          <button className="btn" onClick={() => void send('cancelLogin')}>{t('Cancel', 'Anuluj')}</button>}</div>}
         {loading ? <div className="grid stat-grid" aria-label={t('Loading', 'Ładowanie')} aria-busy="true">{[0, 1, 2, 3].map((n) => <div className="panel skeleton" key={n}/>)}</div>
           : <>
           {cli && route === 'Usage' && <div className="panel usage-panel">

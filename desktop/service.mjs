@@ -14,6 +14,7 @@ import { recentSessionUsage } from './session-usage.mjs';
 import { Chat } from './chat.mjs';
 
 const adapters = { cli, ide, desktop };
+const deviceVerificationUrl = 'https://auth.openai.com/codex/device';
 const refreshErrors = new Set(['PROFILE_CONFIG_UNSUPPORTED', 'UNEXPECTED_PROFILE_FILE', 'UNSAFE_PATH', 'ACCOUNT_MISMATCH',
   'LOGIN_UNCONFIRMED', 'USAGE_OWNER_MISMATCH', 'CODEX_REQUEST_FAILED', 'CODEX_TIMEOUT', 'CODEX_UNAVAILABLE',
   'CLI_UNSUPPORTED', 'SHARED_CONFIG_UNSUPPORTED']);
@@ -152,16 +153,17 @@ export class Manager extends EventEmitter {
     return account.auth;
   }
 
-  async signIn(id, copyLink = false) {
+  async signIn(id, mode) {
     return this.loginOperation(() => this.rpc(id, async (server) => {
       if (this.canceled) return;
       const attempts = new Set(this.store.readSetting('loginAttempts') ?? []);
       attempts.add(id);
       this.store.setting('loginAttempts', [...attempts]);
       this.store.invalidate(id);
-      if (!await this.browserLogin(server, id, 'profile', copyLink)) return;
+      if (!await this.startLogin(server, id, 'profile', mode)) return;
       if (await this.checkLogin(server, id, true) !== 'signedIn') throw new Error('LOGIN_UNCONFIRMED');
       this.store.log('loginCompleted');
+      return true;
     }, false, { requiredWorkspace: this.store.profile(id).workspaceId }));
   }
 
@@ -188,7 +190,7 @@ export class Manager extends EventEmitter {
     return true;
   }
 
-  async browserLogin(server, id, target, copyLink = false) {
+  async startLogin(server, id, target, mode = 'browser') {
     if (this.canceled) return false;
     this.login = { profile: id, stage: 'starting', target };
     this.change();
@@ -202,28 +204,43 @@ export class Manager extends EventEmitter {
       if (loginId === event.loginId) complete(event.success === true);
       else if (events.size < 8) events.set(event.loginId, event.success === true);
     });
-    const result = await server.request('account/login/start', { type: 'chatgpt' });
-    if (result?.type !== 'chatgpt' || typeof result.loginId !== 'string' || !allowedLoginUrl(result.authUrl)) {
+    const device = mode === 'device';
+    const type = device ? 'chatgptDeviceCode' : 'chatgpt';
+    const result = await server.request('account/login/start', { type }).catch((error) => {
+      if (device && error.message === 'CODEX_REQUEST_FAILED') throw new Error('LOGIN_DEVICE_FAILED');
+      throw error;
+    });
+    if (result?.type !== type || typeof result.loginId !== 'string' || !result.loginId ||
+        (device ? result.verificationUrl !== deviceVerificationUrl || typeof result.userCode !== 'string' ||
+          !/^[A-Za-z0-9-]{4,32}$/.test(result.userCode) : !allowedLoginUrl(result.authUrl))) {
       throw new Error('LOGIN_RESPONSE_INVALID');
     }
     loginId = result.loginId;
     this.cancelLogin = () => complete(null);
     if (this.canceled) complete(null);
     else {
-      this.#loginUrl = result.authUrl;
-      await this.useLoginLink(copyLink);
+      if (device) {
+        this.login = { profile: id, stage: 'device', target, device: { code: result.userCode, url: result.verificationUrl } };
+        this.change();
+      } else {
+        this.#loginUrl = result.authUrl;
+        await this.useLoginLink(mode === 'copy');
+      }
       if (events.has(loginId)) complete(events.get(loginId));
     }
-    const timer = setTimeout(() => complete(null), 240000);
+    const timer = setTimeout(() => complete(null), device ? 15 * 60_000 : 240_000);
     let success;
     try { success = await completed; } finally { clearTimeout(timer); }
+    this.#loginUrl = null;
     if (success === null) {
       await server.request('account/login/cancel', { loginId }, 3000).catch(() => {});
       if (!this.canceled) throw new Error('LOGIN_TIMEOUT');
       this.store.log('loginCanceled');
       return false;
     }
-    if (!success) throw new Error('LOGIN_FAILED');
+    if (!success) throw new Error(device ? 'LOGIN_DEVICE_FAILED' : 'LOGIN_FAILED');
+    this.login = { profile: id, stage: 'verifying', target };
+    this.change();
     return true;
   }
 
@@ -316,7 +333,7 @@ export class Manager extends EventEmitter {
         if (!matches && !await this.selectWorkspace(server, sessionId, profile, expected)) {
           if (!allowBrowser) throw new Error('SHARED_BROWSER_REQUIRED');
           await this.requireSharedClientsClosed(server.pid);
-          if (!await this.browserLogin(server, id, 'shared')) return false;
+          if (!await this.startLogin(server, id, 'shared')) return false;
           const signedIn = await readAccount();
           if (accountKey(signedIn) !== expected) {
             const signedInSession = await this.workspaceSession(server, signedIn, profile, expected);
@@ -754,6 +771,14 @@ export class Manager extends EventEmitter {
       if (this.busy === 'login') { this.canceled = true; this.cancelLogin?.(); }
       return;
     }
+    if (action === 'copyDeviceLogin') {
+      const device = this.login?.device;
+      if (this.canceled || this.login?.profile !== id || !device || !['code', 'url'].includes(key)) {
+        throw new Error('INVALID_INPUT');
+      }
+      this.system.copyText(device[key]);
+      return true;
+    }
     if (action === 'pause') {
       this.monitoringStopped = true;
       this.store.setting('monitoring', false);
@@ -867,14 +892,14 @@ export class Manager extends EventEmitter {
       clear: () => this.store.clear(),
       export: () => this.system.exportActivity(this.store.activity()),
     };
-    if (action === 'login' || action === 'copyLoginLink') {
+    if (action === 'login' || action === 'copyLoginLink' || action === 'deviceLogin') {
       const copyLink = action === 'copyLoginLink';
-      if (this.login?.target === 'profile' && this.login.profile === id && this.#loginUrl && !this.canceled &&
+      if (action !== 'deviceLogin' && this.login?.target === 'profile' && this.login.profile === id && this.#loginUrl && !this.canceled &&
           ['browser', 'copied'].includes(this.login.stage)) return this.useLoginLink(copyLink);
       if (this.busy) throw new Error('BUSY');
       this.store.profile(id);
       if (this.findChat(id)) throw new Error('CHAT_OPEN');
-      return this.signIn(id, copyLink);
+      return this.signIn(id, action === 'deviceLogin' ? 'device' : copyLink ? 'copy' : 'browser');
     }
     if (action === 'sharedLogin') return this.applySharedLogin(id, { allowBrowser: value === true });
     if (action === 'openProfileDesktop') return this.openProfileDesktop(id, value === true);

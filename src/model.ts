@@ -39,7 +39,8 @@ export type Snapshot = {
   sessionUsage?: { session: string; workspace: string | null; scope: string; minutes: number; used: number; at: number; reset: number }[];
   profiles: Profile[]; clients: Client[]; settings: Settings; activity: Event[];
   selected: string | null; cliProfile: string | null; lastScan: number | null; lastSync: number | null;
-  login: { profile: string; stage: string; target: 'profile' | 'shared' } | null; busy: string | null;
+  login: { profile: string; stage: string; target: 'profile' | 'shared'; device?: { code: string; url: string } } | null;
+  busy: string | null;
   security: { at: number; profilePaths: boolean; renderer: boolean; credentialSystem: boolean; localOrigin: boolean; permissions: boolean | null } | null;
 };
 export type Fields = { name: string; color: string; avatar: string; workspaceId?: string };
@@ -125,6 +126,8 @@ export const errors: Record<string, [string, string]> = {
   LOGIN_REQUIRED: ['Sign in to this profile first.', 'Najpierw zaloguj się do tego profilu.'],
   LOGIN_TIMEOUT: ['Sign-in timed out. Start again from the profile menu.', 'Upłynął czas logowania. Ponów próbę z menu profilu.'],
   LOGIN_FAILED: ['Codex reported a sign-in failure.', 'Codex zgłosił błąd logowania.'],
+  LOGIN_DEVICE_FAILED: ['Device sign-in failed. Check that device code login is enabled in your ChatGPT security settings or allowed by your workspace administrator.',
+    'Logowanie kodem nie powiodło się. Sprawdź, czy logowanie kodem urządzenia jest włączone w ustawieniach bezpieczeństwa ChatGPT lub dozwolone przez administratora obszaru roboczego.'],
   LOGIN_UNCONFIRMED: ['Codex could not verify the sign-in.', 'Codex nie potwierdził logowania.'],
   ACCOUNT_MISMATCH: ['This profile belongs to a different account or workspace. Use the original account or create a new profile.', 'Ten profil należy do innego konta lub obszaru roboczego. Użyj pierwotnego konta albo utwórz nowy profil.'],
   SHARED_CLIENTS_RUNNING: ['Clients are still running, possibly in the background. Close them before updating shared sign-in.', 'Klienci nadal działają, także w tle. Zamknij ich przed aktualizacją wspólnego logowania.'],

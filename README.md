@@ -2,7 +2,7 @@
   <img src="resources/icon.png" width="88" alt="CodexSwap icon">
   <h1>CodexSwap</h1>
   <p>A Windows desktop app for switching between Codex profiles, checking usage, and picking up local sessions.</p>
-  <p><strong><a href="https://github.com/dawidgibaszek/codexswap/releases/download/v0.1.21/CodexSwap-Setup-0.1.21-win-x64.exe">Download for Windows x64</a></strong> · <a href="INSTALLATION.md">Instalacja po polsku</a> · <a href="USER_GUIDE.md">Podręcznik</a></p>
+  <p><strong><a href="https://github.com/dawidgibaszek/codexswap/releases/download/v0.1.22/CodexSwap-Setup-0.1.22-win-x64.exe">Download for Windows x64</a></strong> · <a href="INSTALLATION.md">Instalacja po polsku</a> · <a href="USER_GUIDE.md">Podręcznik</a></p>
 </div>
 
 ![CodexSwap overview with fictional profiles and usage meters](artifacts/screenshots/public/overview.png)
@@ -37,6 +37,8 @@ Screenshots were captured from the Windows app with fictional accounts. No perso
 2. For account management, install [Codex CLI](https://learn.chatgpt.com/docs/quickstart) separately. This release supports **Codex CLI 0.172.0**. VS Code and Codex Desktop are separate installations.
 3. Open **Integrations → Scan clients**, then **Accounts → Add account**. Complete the official sign-in once for each managed profile. To use a specific browser on this computer, choose **Copy link** on the profile card.
 4. Choose **Use account** on a profile to open a client.
+
+To sign in from a second computer, choose **Other computer** on the profile card. Keep CodexSwap open, visit the displayed address on the other computer, and enter the one-time code after signing in. Enable device code login in ChatGPT security settings or ask your workspace admin to allow it.
 
 The installer is unsigned, so Windows may show a publisher warning. The release includes a SHA-256 checksum for the downloadable file.
 
