@@ -1,5 +1,9 @@
 # Dziennik zmian
 
+## 0.1.19 · 27 listopada 2026
+
+- Dodano mały przycisk w stopce bocznej do sprawdzania aktualizacji i instalowania wykrytej wersji.
+
 ## 0.1.18 · 27 listopada 2026
 
 - Usunięto tryb demonstracyjny i jego symulowane działania z aplikacji.

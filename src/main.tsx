@@ -352,8 +352,14 @@ function App() {
       </nav>
       <div className="sidebar-bottom">
         <div className="app-status"><div><span><i className="green-dot"/>{t('Local workspace', 'Środowisko lokalne')}</span><small>v{version} · {clients.filter((c) => c.detected).length} {t('clients', 'klientów')}</small></div>
-          <button className="icon-btn" title={t('Toggle theme', 'Przełącz motyw')} aria-label={t('Toggle theme', 'Przełącz motyw')} onClick={() => setting('theme', settings.theme === 'light' ? 'dark' : 'light')}>
-            {settings.theme === 'light' ? <Moon size={16}/> : <Sun size={16}/>}</button></div>
+          <div className="app-status-actions"><button className={'icon-btn update-check' + (availableVersion ? ' update-ready' : '')}
+            title={availableVersion ? t(`Install CodexSwap ${availableVersion}`, `Zainstaluj CodexSwap ${availableVersion}`) : t('Check for updates', 'Sprawdź aktualizacje')}
+            aria-label={availableVersion ? t(`Install CodexSwap ${availableVersion}`, `Zainstaluj CodexSwap ${availableVersion}`) : t('Check for updates', 'Sprawdź aktualizacje')}
+            disabled={!!busy || checkingUpdate}
+            onClick={() => availableVersion ? void send('installUpdate') : void checkForUpdates()}>
+            {availableVersion ? <Download size={16}/> : <RefreshCw size={16} className={checkingUpdate ? 'spin' : ''}/>}</button>
+            <button className="icon-btn" title={t('Toggle theme', 'Przełącz motyw')} aria-label={t('Toggle theme', 'Przełącz motyw')} onClick={() => setting('theme', settings.theme === 'light' ? 'dark' : 'light')}>
+              {settings.theme === 'light' ? <Moon size={16}/> : <Sun size={16}/>}</button></div></div>
       </div>
     </aside>
     <div className="workspace">

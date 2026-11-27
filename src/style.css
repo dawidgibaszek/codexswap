@@ -32,6 +32,11 @@ kbd{white-space:nowrap;font:inherit;font-size:10px;color:var(--muted);background
 .app-status{border-top:1px solid var(--border);padding:10px 0 0 5px;margin-top:7px;display:flex;justify-content:space-between;align-items:center}
 .app-status span{display:flex;align-items:center;gap:6px;font-weight:550;font-size:11px}
 .app-status small{display:block;color:var(--subtle);font-size:10px;margin:1px 0 0 14px}
+.app-status-actions{display:flex;align-items:center;gap:3px;flex:none}
+.app-status .update-check{position:relative;border:1px solid var(--border);border-radius:9px;background:var(--raised)}
+.app-status .update-check:hover:enabled{border-color:var(--accent);color:var(--accent)}
+.app-status .update-check.update-ready{color:var(--accent);border-color:var(--accent);background:color-mix(in srgb,var(--brand) 14%,var(--raised))}
+.app-status .update-check.update-ready::after{content:'';position:absolute;top:3px;right:3px;width:5px;height:5px;border-radius:50%;background:var(--green)}
 .green-dot,.app-status i,.client-state i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--subtle)}
 .app-status .green-dot,.client-state .green-dot{background:var(--green)}
 .workspace{min-width:0}

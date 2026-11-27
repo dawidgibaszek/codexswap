@@ -17,6 +17,32 @@ function fixture(): Snapshot {
 }
 const shot = (page: Page, name: string) => page.screenshot({ path: screenshots + '/' + name + '.png', fullPage: true, animations: 'disabled' });
 
+test('sidebar checks for an update and installs the available version', async ({ page }) => {
+  await page.addInitScript((snapshot) => {
+    let checks = 0;
+    let installed = false;
+    window.manager = {
+      watch: () => () => {},
+      navigate: () => () => {},
+      run: async (action) => {
+        if (action === 'snapshot') return { value: snapshot };
+        if (action === 'checkUpdate') return { value: { enabled: true, version: ++checks > 1 ? '0.1.19' : null } };
+        if (action === 'installUpdate') { installed = true; return { value: true }; }
+        if (action === 'fixtureInstalled') return { value: installed };
+        return { error: 'INVALID_INPUT' };
+      },
+    };
+  }, fixture());
+  await page.goto('/');
+  const check = page.getByRole('button', { name: 'Check for updates' });
+  await expect(check).toBeVisible();
+  await check.click();
+  const install = page.getByRole('button', { name: 'Install CodexSwap 0.1.19' });
+  await expect(install).toBeVisible();
+  await install.click();
+  await expect.poll(async () => (await page.evaluate(() => window.manager!.run('fixtureInstalled'))).value).toBe(true);
+});
+
 test('loading skeleton while the desktop service initializes', async ({ page }) => {
   await page.addInitScript(() => {
     window.manager = {
