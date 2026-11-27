@@ -1,6 +1,8 @@
 # Prywatność
 
-Manager nie posiada backendu internetowego, analityki, reklam, webhooków ani mechanizmu aktualizacji sieciowej. Zasoby interfejsu są lokalne. W trybie DEMO przetwarza wyłącznie dane demonstracyjne.
+Manager nie posiada własnego backendu internetowego, analityki, reklam ani webhooków. Zasoby interfejsu są lokalne. W trybie DEMO przetwarza wyłącznie dane demonstracyjne.
+
+Zainstalowana aplikacja sprawdza publiczne wydania przez API GitHuba przy uruchomieniu i po wybraniu opcji w Ustawieniach. Po potwierdzeniu pobiera instalator z GitHuba. Zapytania o aktualizacje nie zawierają danych profili ani sesji.
 
 Codex App Server i Codex CLI mogą nawiązywać własne połączenia potrzebne do odczytu danych konta, limitów i pracy użytkownika. Browser OAuth zaczyna się na `auth.openai.com` lub `chatgpt.com`, a oficjalny klient obsługuje lokalny callback. Manager nie wykonuje bezpośrednich żądań do usług ChatGPT. Domena zweryfikowana przy lokalnym uruchomieniu logowania to `auth.openai.com`. Po jawnym wyborze wspólnego logowania Codex może uaktualnić poświadczenia zwykłego CLI w systemowym magazynie i ustawić tryb magazynu w jego konfiguracji.
 

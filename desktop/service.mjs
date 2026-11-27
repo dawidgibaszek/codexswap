@@ -518,6 +518,36 @@ export class Manager extends EventEmitter {
     return { items: items.map(({ resumeId, ...item }) => ({ ...item, canResume: !!resumeId, favorite: favorites.has(item.id) })), more: !!next };
   }
 
+  async deleteSession(id, thread) {
+    if (!identifier.test(thread)) throw new Error('INVALID_INPUT');
+    const history = this.sessions.get(id);
+    const item = history?.items.find((entry) => entry.id === thread);
+    if (!item || (id === 'desktop' && !history.owner)) throw new Error('SESSION_MISSING');
+    if (item.status === 'active' || (id !== 'desktop' && this.store.pid(id))) throw new Error('SESSION_DELETE_ACTIVE');
+    if (!await this.system.confirmDeleteSession(item, id === 'desktop' ? 'Codex Desktop' : this.store.profile(id).name)) return false;
+
+    const remove = async (server) => {
+      const { thread: current } = await server.request('thread/read', { threadId: thread, includeTurns: false });
+      if (current?.id !== thread) throw new Error('SESSION_MISSING');
+      if (current.status?.type === 'active') throw new Error('SESSION_DELETE_ACTIVE');
+      await server.request('thread/delete', { threadId: thread }, 30000);
+    };
+    if (id === 'desktop') {
+      await this.withDesktopHistory(history.owner, async (server) => {
+        await this.requireSharedClientsClosed(server.pid);
+        await remove(server);
+      });
+    } else {
+      await this.rpc(id, async (server) => {
+        if (await this.checkLogin(server, id) !== 'signedIn') throw new Error('LOGIN_REQUIRED');
+        await remove(server);
+      });
+    }
+    this.sessions.delete(id);
+    this.store.removeSessionReferences(id, thread);
+    return true;
+  }
+
   async shareSession(id, target, thread, client = 'cli') {
     if (!identifier.test(thread) || !Object.hasOwn(adapters, client)) throw new Error('INVALID_INPUT');
     if (this.store.profile(target).auth !== 'signedIn') throw new Error('LOGIN_REQUIRED');
@@ -655,6 +685,7 @@ export class Manager extends EventEmitter {
       if (id === undefined) return cli.sharedCliHome(this.root, create);
       return profileHome(this.root, this.store.profile(id).id);
     };
+    if (action === 'checkUpdate') return this.system.checkUpdate();
     if (action === 'listSkills') {
       try { return await listSkills(await skillsHome(false)); }
       catch (error) { if (error.code === 'ENOENT') return []; throw error; }
@@ -681,6 +712,7 @@ export class Manager extends EventEmitter {
         return importRepositorySkills(await skillsHome(true), await plainPath(folder, true));
       },
       importSkill: async () => importSkill(await skillsHome(true), value),
+      installUpdate: () => this.system.installUpdate(),
       scan: () => this.scan(),
       security: async () => {
         this.security = await this.system.check();
@@ -726,6 +758,7 @@ export class Manager extends EventEmitter {
         return true;
       },
       sessions: () => this.snapshotSessions(id, value === true),
+      deleteSession: () => this.deleteSession(id, thread),
       shareSession: () => this.shareSession(id, target, thread, key),
       folder: async () => {
         const entry = this.sessions.get(id)?.items.find((item) => item.id === thread);

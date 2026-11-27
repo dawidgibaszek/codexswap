@@ -7,7 +7,7 @@ const maxTotal = 8 * maxFile;
 
 function portableName(name) {
   return name && name !== '.' && name !== '..' && !/[<>:"/\\|?*\x00-\x1f\x7f]/.test(name)
-    && !/[. ]$/.test(name) && !/^(con|prn|aux|nul|com[0-9???]|lpt[0-9???])(?:\.|$)/i.test(name);
+    && !/[. ]$/.test(name) && !/^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(name);
 }
 
 export function skillSource(value) {

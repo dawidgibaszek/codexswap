@@ -83,6 +83,12 @@ export class Store {
     return new Map(this.db.prepare('SELECT location, thread, group_id FROM session_copies').all()
       .map(({ location, thread, group_id }) => [location + '/' + thread, group_id]));
   }
+  removeSessionReferences(location, thread) {
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM favorites WHERE profile=? AND thread=?').run(location, thread);
+      this.db.prepare('DELETE FROM session_copies WHERE location=? AND thread=?').run(location, thread);
+    });
+  }
   linkSessionCopy(source, thread, target, copy) {
     this.transaction(() => {
       const find = this.db.prepare('SELECT group_id FROM session_copies WHERE location=? AND thread=?');

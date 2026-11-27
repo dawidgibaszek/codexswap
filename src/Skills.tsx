@@ -82,29 +82,29 @@ function SkillFolder({ destination, demo, t, send }: Pick<Props, 'demo' | 't' | 
       <h2>{t('Import from link', 'Importuj z linku')}</h2>
       <label className="form-field">{t('GitHub link', 'Link z GitHuba')}
         <input type="url" required maxLength={1024} value={link} disabled={demo || importing}
-          placeholder="https://github.com/?" aria-describedby="skill-link-help" onChange={(event) => setLink(event.target.value)}/>
+          placeholder="https://github.com/…" aria-describedby="skill-link-help" onChange={(event) => setLink(event.target.value)}/>
       </label>
-      <p id="skill-link-help" className="muted">{demo ? t('Import is available in the desktop app outside demo mode.', 'Import jest dost?pny w aplikacji desktopowej poza trybem demo.')
+      <p id="skill-link-help" className="muted">{demo ? t('Import is available in the desktop app outside demo mode.', 'Import jest dostępny w aplikacji desktopowej poza trybem demo.')
         : t('A public GitHub folder imports the full skill. A SKILL.md link imports only that file. Use sources you trust.',
-          'Link do publicznego katalogu na GitHubie importuje ca?y skill. Link do SKILL.md importuje sam plik. Korzystaj z zaufanych ?r?de?.')}</p>
+          'Link do publicznego katalogu na GitHubie importuje cały skill. Link do SKILL.md importuje sam plik. Korzystaj z zaufanych źródeł.')}</p>
       <button className="btn primary" disabled={!link.trim() || demo || importing}>
         {importing ? <RefreshCw size={16} className="spin"/> : <Download size={16}/>}
-        {importing ? t('Importing?', 'Importowanie?') : t('Import skill', 'Importuj skill')}
+        {importing ? t('Importing…', 'Importowanie…') : t('Import skill', 'Importuj skill')}
       </button>
     </form>
     <section className="panel skill-panel" aria-busy={loading}>
       <div className="skill-heading"><h2>{t('Installed skills', 'Zainstalowane skille')}</h2>
-        <button className="icon-btn" aria-label={t('Reload skills', 'Od?wie? skille')} disabled={loading || importing}
+        <button className="icon-btn" aria-label={t('Reload skills', 'Odśwież skille')} disabled={loading || importing}
           onClick={() => setRevision((count) => count + 1)}><RefreshCw size={16}/></button></div>
-      {loading ? <p role="status" className="muted">{t('Loading skills?', 'Wczytywanie skilli?')}</p>
-        : !items ? <p role="alert">{t('Could not read the skills folder.', 'Nie uda?o si? odczyta? katalogu skilli.')}</p>
+      {loading ? <p role="status" className="muted">{t('Loading skills…', 'Wczytywanie skilli…')}</p>
+        : !items ? <p role="alert">{t('Could not read the skills folder.', 'Nie udało się odczytać katalogu skilli.')}</p>
         : items.length === 0 ? <p className="muted">{t('This folder has no installed skills.', 'W tym katalogu nie ma zainstalowanych skilli.')}</p>
         : <ul className="skill-list">{items.map((name) => <li key={name}><Blocks size={17}/><span>{name}</span></li>)}</ul>}
     </section>
     <RepositorySkills demo={demo} t={t} send={send} importing={importing} install={install} installAll={installAll}/>
     {batch && <p className="repository-skills" role="status">
       {t(`Imported or updated: ${batch.imported}. Skipped: ${batch.skipped}. Failed: ${batch.failed.length}.`,
-        `Zaimportowano lub zaktualizowano: ${batch.imported}. Pomini?to: ${batch.skipped}. B??dy: ${batch.failed.length}.`)}
+        `Zaimportowano lub zaktualizowano: ${batch.imported}. Pominięto: ${batch.skipped}. Błędy: ${batch.failed.length}.`)}
       {batch.failed.length > 0 && ' ' + batch.failed.join(', ')}
     </p>}
   </div>;
@@ -154,15 +154,15 @@ function RepositorySkills({ demo, t, send, importing, install, installAll }: Pic
         {!!repository?.items.length && <button className="btn primary" disabled={demo || loading || importing} onClick={() => void installAll()}>
           <Download size={16}/>{t('Import all', 'Importuj wszystkie')}
         </button>}
-        {repository && <button className="icon-btn" aria-label={t('Reload repository skills', 'Od?wie? skille z repozytorium')}
+        {repository && <button className="icon-btn" aria-label={t('Reload repository skills', 'Odśwież skille z repozytorium')}
           disabled={demo || loading || importing} onClick={() => void load(false)}><RefreshCw size={16}/></button>}
         <button className="btn" disabled={demo || loading || importing} onClick={() => void load(true)}>
           <FolderOpen size={16}/>{t('Choose repository', 'Wybierz repozytorium')}
         </button>
       </div>
     </div>
-    {loading ? <p role="status" className="muted">{t('Reading repository skills?', 'Odczytywanie skilli z repozytorium?')}</p>
-      : !repository ? <p className="muted">{t('Choose a local repository to find skills in .agents/skills.', 'Wybierz lokalne repozytorium, aby odczyta? skille z .agents/skills.')}</p>
+    {loading ? <p role="status" className="muted">{t('Reading repository skills…', 'Odczytywanie skilli z repozytorium…')}</p>
+      : !repository ? <p className="muted">{t('Choose a local repository to find skills in .agents/skills.', 'Wybierz lokalne repozytorium, aby odczytać skille z .agents/skills.')}</p>
       : <>
         <p className="muted repository-path">{repository.folder}</p>
         {repository.items.length === 0 ? <p className="muted">{t('No skills found in .agents/skills.', 'Nie znaleziono skilli w .agents/skills.')}</p>

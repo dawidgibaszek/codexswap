@@ -455,6 +455,24 @@ test('local Codex lists the most recently updated sessions in the correct profil
     });
     assert.equal(db.sessionGroups().get('desktop/' + desktopCopy), db.sessionGroups().get(id + '/' + newer));
     assert.equal((await manager.run('sessions', { id: 'all' })).items.length, 2);
+    const rollout = path.join(directory, 'rollout-2026-01-01T11-00-00-' + newer + '.jsonl');
+    let confirm = false;
+    manager.system.confirmDeleteSession = async (session, owner) => {
+      assert.equal(session.id, newer);
+      assert.equal(owner, profile.name);
+      return confirm;
+    };
+    db.favorite(id, newer);
+    assert.equal(await manager.run('deleteSession', { id, thread: newer }), false);
+    await access(rollout);
+    confirm = true;
+    assert.equal(await manager.run('deleteSession', { id, thread: newer }), true);
+    await assert.rejects(access(rollout), { code: 'ENOENT' });
+    assert.deepEqual((await manager.run('sessions', { id })).items.map((x) => x.id), [older]);
+    assert.equal(db.favorites(id).has(newer), false);
+    assert.equal(db.sessionGroups().has(id + '/' + newer), false);
+    assert.equal((await manager.run('sessions', { id: emptyId })).items[0].id, copyId);
+
   } finally { db.db.close(); }
 });
 

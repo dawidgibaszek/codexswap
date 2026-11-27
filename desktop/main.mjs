@@ -4,6 +4,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { Store } from './store.mjs';
 import { Manager } from './service.mjs';
+import { checkUpdate, downloadUpdate } from './update.mjs';
+import packageInfo from '../package.json' with { type: 'json' };
 import { checkDirectoryAcl, closeCodexClients, plainPath } from './platform.mjs';
 
 const base = fileURLToPath(new URL('../', import.meta.url));
@@ -11,9 +13,10 @@ const entry = 'app://manager/index.html';
 const icon = path.join(base, 'resources', 'icon.png');
 const csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
 const validErrors = new Set([
+  'UPDATE_CHECK_FAILED', 'UPDATE_ASSET_INVALID', 'UPDATE_DOWNLOAD_FAILED', 'UPDATE_LAUNCH_FAILED', 'UPDATE_UNAVAILABLE',
   'SKILL_LINK', 'SKILL_DOWNLOAD', 'SKILL_EXISTS', 'SKILL_FORMAT', 'SKILL_TOO_LARGE',
   'BUSY', 'INVALID_INPUT', 'PROFILE_MISSING', 'CLIENT_MISSING', 'CLI_UNSUPPORTED', 'SESSION_ACTIVE',
-  'SESSION_MISSING', 'SESSION_CONTEXT_EMPTY', 'SESSION_HISTORY_TOO_LARGE', 'SESSION_TRANSFERRED_OPEN_FAILED',
+  'SESSION_MISSING', 'SESSION_DELETE_ACTIVE', 'SESSION_CONTEXT_EMPTY', 'SESSION_HISTORY_TOO_LARGE', 'SESSION_TRANSFERRED_OPEN_FAILED',
   'DESKTOP_ACCOUNT_MISMATCH', 'LOGIN_REQUIRED', 'LOGIN_TIMEOUT', 'LOGIN_FAILED', 'LOGIN_RESPONSE_INVALID',
   'LOGIN_UNCONFIRMED', 'ACCOUNT_MISMATCH', 'CODEX_UNAVAILABLE', 'CODEX_REQUEST_FAILED', 'CODEX_TIMEOUT', 'UNSAFE_PATH',
   'UNEXPECTED_PROFILE_FILE', 'PROFILE_CONFIG_UNSUPPORTED', 'TERMINAL_UNAVAILABLE', 'OPEN_FAILED',
@@ -28,6 +31,7 @@ const notificationText = {
 };
 let window, manager, tray, profileRoot;
 let quitting = false;
+let availableUpdate;
 app.setAppUserModelId('local.codexmanager.desktop');
 app.commandLine.appendSwitch('disable-background-networking');
 const developmentData = app.commandLine.getSwitchValue('user-data-dir');
@@ -74,6 +78,27 @@ function setTray(enabled) {
 }
 
 const system = {
+  checkUpdate: async () => {
+    if (!app.isPackaged || process.platform !== 'win32' || process.arch !== 'x64') return { enabled: false };
+    availableUpdate = await checkUpdate(packageInfo.version);
+    return { enabled: true, version: availableUpdate?.version ?? null };
+  },
+  installUpdate: async () => {
+    const update = availableUpdate;
+    if (!update) throw new Error('UPDATE_UNAVAILABLE');
+    const polish = manager.store.readSetting('language') === 'pl';
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'question', title: 'CodexSwap', noLink: true, defaultId: 0, cancelId: 0,
+      message: polish ? 'Zainstalować CodexSwap ' + update.version + '?' : 'Install CodexSwap ' + update.version + '?',
+      detail: polish ? 'Aplikacja pobierze instalator z GitHuba i zamknie się po jego uruchomieniu. Instalator jest niepodpisany.'
+        : 'The app will download the installer from GitHub and close after launching it. The installer is unsigned.',
+      buttons: polish ? ['Później', 'Pobierz i zainstaluj'] : ['Later', 'Download and install'],
+    });
+    if (response !== 1) return false;
+    await downloadUpdate(update, (file) => shell.openPath(file));
+    setImmediate(() => app.quit());
+    return true;
+  },
   openLogin: (url) => shell.openExternal(url),
   openDesktopThread: (threadId) => shell.openExternal('codex://threads/' + threadId),
   closeCodexClients,
@@ -86,6 +111,18 @@ const system = {
         ? 'Manager poprosi VS Code o zamknięcie okien. Zakończy pozostałe procesy Codexa, w tym CLI, Desktop i serwery w tle. Trwające zadania lub rozmowy mogą zostać przerwane. Zapisz najpierw swoją pracę.'
         : 'Manager will ask VS Code to close its windows and end remaining Codex processes, including CLI, Desktop and background servers. Running tasks or chats may be interrupted. Save your work first.',
       buttons: polish ? ['Anuluj', 'Zamknij procesy'] : ['Cancel', 'Close processes'],
+    });
+    return response === 1;
+  },
+  confirmDeleteSession: async ({ name, cwd, id }, owner) => {
+    const polish = manager.store.readSetting('language') === 'pl';
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'warning', title: 'Codex Manager', noLink: true, cancelId: 0, defaultId: 0,
+      message: polish ? 'Trwale usunąć tę sesję z komputera?' : 'Permanently delete this session from this computer?',
+      detail: [name || cwd, owner, id, polish
+        ? 'Usunięcie dotyczy wybranego lokalnego zapisu. Powiązane kopie na innych kontach można usunąć osobno.'
+        : 'This deletes the selected local record. You can delete linked copies on other accounts separately.'].join('\n'),
+      buttons: polish ? ['Anuluj', 'Usuń sesję'] : ['Cancel', 'Delete session'],
     });
     return response === 1;
   },

@@ -1,16 +1,23 @@
 # Dziennik zmian
 
-## 0.1.15 ? 27 listopada 2026
+## 0.1.16 · 27 listopada 2026
+
+- Aplikacja sprawdza wydania na GitHubie, informuje o aktualizacji i uruchamia instalator po zatwierdzeniu i sprawdzeniu SHA-256.
+- Zakładka **Sesje** pozwala trwale usunąć wybrany lokalny zapis rozmowy po potwierdzeniu.
+- Lista pokazuje datę i godzinę ostatniej aktywności i pozwala sortować sesje według czasu, nazwy, konta lub ulubionych.
+- Przycisk **Nowa sesja** otwiera uruchamianie CLI dla wybranego profilu.
+
+## 0.1.15 · 27 listopada 2026
 
 - **Importuj wszystkie** kopiuje skille z wybranego repozytorium do wskazanego katalogu Codexa.
-- Import zast?puje zainstalowany skill, gdy jego nowa wersja numeryczna w pliku SKILL.md jest wy?sza.
-- Zak?adka **Limity** pokazuje adresy e-mail pod nazwami kont.
+- Import zastępuje zainstalowany skill, gdy jego nowa wersja numeryczna w pliku SKILL.md jest wyższa.
+- Zakładka **Limity** pokazuje adresy e-mail pod nazwami kont.
 
-## 0.1.14 ? 27 listopada 2026
+## 0.1.14 · 27 listopada 2026
 
-- Zak?adka **Skille** pokazuje skille standardowego Codexa, zarz?dzanych profili i wybranego lokalnego repozytorium.
-- Skille mo?na importowa? z lokalnego repozytorium lub z publicznego linku na GitHubie. Import zachowuje pliki pomocnicze i chroni istniej?ce skille przed nadpisaniem.
-- Uproszczono nag??wki i uporz?dkowano nawigacj?.
+- Zakładka **Skille** pokazuje skille standardowego Codexa, zarządzanych profili i wybranego lokalnego repozytorium.
+- Skille można importować z lokalnego repozytorium lub z publicznego linku na GitHubie. Import zachowuje pliki pomocnicze i chroni istniejące skille przed nadpisaniem.
+- Uproszczono nagłówki i uporządkowano nawigację.
 
 ## 0.1.13 · 27 listopada 2026
 

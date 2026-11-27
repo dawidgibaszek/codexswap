@@ -239,3 +239,8 @@ dialog::backdrop{background:#04040bc0;backdrop-filter:blur(2px)}
 .repository-path{overflow-wrap:anywhere}
 
 .usage-profile{min-width:0;overflow-wrap:anywhere}
+
+.session-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px}
+.session-sort-note{margin-bottom:8px}
+.update-notice{justify-content:space-between;flex-wrap:wrap}
+@media(max-width:930px){.sessions-list>div{flex-wrap:wrap}.sessions-list>div>span{min-width:calc(100% - 45px)}.session-actions{margin-left:auto}}

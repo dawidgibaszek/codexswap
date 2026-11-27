@@ -146,6 +146,8 @@ function App() {
   const [sessionProfile, setSessionProfile] = useState('');
   const [launchHistory, setLaunchHistory] = useState('');
   const [sessionRevision, setSessionRevision] = useState(0);
+  const [availableVersion, setAvailableVersion] = useState<string | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [demoSessions, setDemoSessions] = useState(sampleSessions);
   const [activityQuery, setActivityQuery] = useState('');
   const [activityOrder, setActivityOrder] = useState('new');
@@ -167,6 +169,9 @@ function App() {
   const cli = !!clients.find((client) => client.key === 'cli')?.supported;
   const profileLabel = profiles.some((p) => p.id === sessionProfile) ? sessionProfile : 'all';
   const shareTargets = profiles.filter((p) => p.auth === 'signedIn');
+  const newSessionProfile = profileLabel === 'all'
+    ? shareTargets.find((profile) => profile.id === selected) ?? shareTargets[0]
+    : shareTargets.find((profile) => profile.id === profileLabel);
   const availableSessionClients = {
     cli,
     ide: cli && clients.some((client) => client.key === 'ide' && client.detected && !!client.extension),
@@ -196,6 +201,15 @@ function App() {
     void bridge.run('snapshot').then(({ value }) => { if (value) setReal(value as Snapshot); })
       .catch(() => setToast({ text: 'Local desktop service unavailable', error: true })).finally(() => setLoading(false));
     return () => { unwatch(); unnav(); clearInterval(tick); };
+  }, [bridge]);
+  useEffect(() => {
+    if (!bridge) return;
+    let active = true;
+    void bridge.run('checkUpdate').then(({ value }) => {
+      const result = value as { version?: string | null } | undefined;
+      if (active && result?.version) setAvailableVersion(result.version);
+    }).catch(() => {});
+    return () => { active = false; };
   }, [bridge]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -252,6 +266,10 @@ function App() {
       case 'security': next.security = { at: now, renderer: true, profilePaths: false, credentialSystem: false, localOrigin: true, permissions: null }; kind = 'securityChecked'; break;
       case 'sessions': return { items: data.id === 'demo-0' ? demoSessions : data.id === 'all'
         ? demoSessions.map((row) => ({ ...row, source: 'demo-0' })) : [], more: false };
+      case 'deleteSession':
+        setDemoSessions(demoSessions.filter((item) => item.id !== data.thread));
+        showToast(t('Demo session deleted.', 'Usunięto sesję demonstracyjną.'));
+        return true;
       case 'shareSession': showToast(t('Simulated opening a shared conversation', 'Symulacja otwarcia wspólnej rozmowy')); return true;
       case 'closeCodexClients': showToast(t('Simulated closing Codex processes', 'Symulacja zamknięcia procesów Codexa')); return true;
       case 'favorite': {
@@ -299,6 +317,7 @@ function App() {
             : tr('No new usage data.', 'Brak nowych odczytów limitów.');
         showToast(result, !!info.errors);
       }
+      if (action === 'deleteSession' && value === true) showToast(tr('Local session deleted.', 'Usunięto lokalną sesję.'));
       if (action === 'copySession') showToast(tr('Session ID copied', 'Skopiowano identyfikator sesji'));
       if (action === 'closeCodexClients' && value === true) {
         showToast(tr('Codex processes are closed. Choose an application to open with this account.', 'Procesy Codexa są zamknięte. Wybierz aplikację, którą chcesz otworzyć z tym kontem.'));
@@ -308,7 +327,7 @@ function App() {
           : tr('Conversation opened on the selected account.', 'Otwarto rozmowę na wybranym koncie.'));
       }
       if (action === 'sharedLogin' && value === true) showToast(tr('Shared sign-in verified for the next launch.', 'Potwierdzono wspólne logowanie dla kolejnego uruchomienia.'));
-      if ((action === 'importSkill' || action === 'importRepositorySkill') && typeof value === 'string') showToast(tr('Skill imported. Reopen the Codex session to use it.', 'Zaimportowano skill. Otw?rz ponownie sesj? Codexa, aby go u?y?.'));
+      if ((action === 'importSkill' || action === 'importRepositorySkill') && typeof value === 'string') showToast(tr('Skill imported. Reopen the Codex session to use it.', 'Zaimportowano skill. Otwórz ponownie sesję Codexa, aby go użyć.'));
       return value;
     } catch {
       if (!demoRef.current) showToast(t('Local service unavailable.', 'Usługa lokalna niedostępna.'), true);
@@ -316,6 +335,18 @@ function App() {
     }
   };
   const add = () => setOverlay({ type: 'profile' });
+  async function checkForUpdates() {
+    setCheckingUpdate(true);
+    try {
+      const result = await send('checkUpdate') as { enabled: boolean; version?: string | null } | false;
+      if (!result) return;
+      setAvailableVersion(result.version ?? null);
+      if (!result.enabled) showToast(t('Updates are available in the installed Windows app.', 'Aktualizacje są dostępne w zainstalowanej aplikacji Windows.'));
+      else if (!result.version) showToast(t('You have the latest version.', 'Masz najnowszą wersję.'));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
   const showLaunch = (id: string) => { setToast(null); setLaunchHistory(id); setOverlay({ type: 'launch', id }); };
   const showSharedSession = (thread: string, source: string, preferred = selected) => {
     const target = shareTargets.find((p) => p.id === preferred) ?? shareTargets[0];
@@ -355,7 +386,7 @@ function App() {
     Accounts: t('Organize profiles and manage their sign-ins.', 'Organizuj profile i zarządzaj logowaniem.'),
     Integrations: t('Check local clients and their supported capabilities.', 'Sprawdź lokalnych klientów i ich funkcje.'),
     Usage: t('Track account limits and upcoming resets.', 'Sprawdzaj limity kont i najbliższe resety.'),
-    Skills: t('Install and browse skills for each Codex folder.', 'Instaluj i przegl?daj skille dost?pne w poszczeg?lnych katalogach Codexa.'),
+    Skills: t('Install and browse skills for each Codex folder.', 'Instaluj i przeglądaj skille dostępne w poszczególnych katalogach Codexa.'),
     Sessions: t('Find and resume sessions from managed CLI profiles.', 'Znajduj i wznawiaj sesje zarządzanych profili CLI.'),
     Automation: t('Control monitoring and limit notifications.', 'Steruj monitorowaniem i powiadomieniami o limitach.'),
     Activity: t('Review local changes, diagnostics, and usage events.', 'Przejrzyj lokalne zmiany, diagnostykę i zdarzenia limitów.'),
@@ -365,6 +396,13 @@ function App() {
   const title = (name: Route) => t(name, routePl[routes.indexOf(name)]);
   const pageActions: Partial<Record<Route, React.ReactNode>> = {
     Overview: <>{refreshButton}{addButton}</>, Accounts: <>{refreshButton}{addButton}</>, Usage: refreshButton,
+    Sessions: <button className="btn primary" disabled={!newSessionProfile || !cli || !!busy}
+      onClick={() => { if (newSessionProfile) showLaunch(newSessionProfile.id); }}>
+      <Plus size={16}/>{t('New session', 'Nowa sesja')}
+    </button>,
+    Settings: <button className="btn" disabled={demo || !!busy || checkingUpdate} onClick={() => void checkForUpdates()}>
+      <RefreshCw size={15} className={checkingUpdate ? 'spin' : ''}/>{t('Check for updates', 'Sprawdź aktualizacje')}
+    </button>,
     Integrations: <button className="btn" disabled={!!busy} onClick={() => void send('scan')}><RefreshCw size={15}/>{t('Scan clients', 'Sprawdź klientów')}</button>,
     Activity: <button className="btn" onClick={() => void send('export')} disabled={!activity.length}><Download size={15}/>{t('Export', 'Eksportuj')}</button>,
     Security: <button className="btn primary" disabled={!!busy} onClick={() => void send('security')}><ShieldCheck size={16}/>{t('Run security check', 'Sprawdź bezpieczeństwo')}</button>,
@@ -409,6 +447,17 @@ function App() {
         <span className="mobile-brand">Codex Manager</span></div>
       </header>
       <main id="content">
+        {!demo && availableVersion && <div className="notice update-notice">
+          <span role="status">{busy === 'installUpdate'
+            ? t('Preparing the update…', 'Przygotowywanie aktualizacji…')
+            : t(`CodexSwap ${availableVersion} is available.`, `Dostępna jest wersja CodexSwap ${availableVersion}.`)}</span>
+          <div className="button-row">
+            <button className="btn" disabled={busy === 'installUpdate'} onClick={() => setAvailableVersion(null)}>{t('Later', 'Później')}</button>
+            <button className="btn primary" disabled={!!busy} onClick={() => void send('installUpdate')}>
+              <Download size={15}/>{t('Install update', 'Zainstaluj aktualizację')}
+            </button>
+          </div>
+        </div>}
         {demo && <div className="demo-banner"><span><Zap size={15}/>{t('Demo workspace · Simulated accounts and integrations', 'Tryb DEMO · Symulowane konta i integracje')}</span>{bridge && <button className="text-btn" onClick={() => void toggleDemo()}>{t('Exit demo', 'Wyjdź z DEMO')}<ArrowRight size={14}/></button>}</div>}
         <div className="page-head"><div><h1>{title(route)}</h1><p>{description[route]}</p></div><div className="button-row">{pageActions[route]}</div></div>
         {login && <div className="notice login-notice" role="status"><RefreshCw className="spin" size={16}/><span>{login.stage === 'browser'

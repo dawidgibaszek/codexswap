@@ -125,14 +125,20 @@ export const eventNames: Record<string, [string, string]> = {
 };
 
 export const errors: Record<string, [string, string]> = {
+  UPDATE_CHECK_FAILED: ['Could not check GitHub for updates.', 'Nie udało się sprawdzić aktualizacji na GitHubie.'],
+  UPDATE_ASSET_INVALID: ['Could not verify the Windows installer.', 'Nie udało się zweryfikować instalatora Windows.'],
+  UPDATE_DOWNLOAD_FAILED: ['Could not download the installer.', 'Nie udało się pobrać instalatora.'],
+  UPDATE_LAUNCH_FAILED: ['Could not start the installer.', 'Nie udało się uruchomić instalatora.'],
+  UPDATE_UNAVAILABLE: ['No update is ready to install.', 'Brak aktualizacji gotowej do instalacji.'],
   SKILL_LINK: ['Enter a GitHub folder or SKILL.md link.', 'Podaj link do katalogu na GitHubie lub do pliku SKILL.md.'],
-  SKILL_DOWNLOAD: ['Could not download the skill from GitHub. Check the link and try again.', 'Nie uda?o si? pobra? skilla z GitHuba. Sprawd? link i spr?buj ponownie.'],
-  SKILL_EXISTS: ['This skill already exists and a newer version could not be confirmed.', 'Ten skill ju? istnieje i nie mo?na potwierdzi? nowszej wersji.'],
-  SKILL_FORMAT: ['The folder needs a SKILL.md file and files with Windows-compatible names.', 'Katalog musi zawiera? plik SKILL.md i pliki o nazwach obs?ugiwanych przez Windows.'],
+  SKILL_DOWNLOAD: ['Could not download the skill from GitHub. Check the link and try again.', 'Nie udało się pobrać skilla z GitHuba. Sprawdź link i spróbuj ponownie.'],
+  SKILL_EXISTS: ['This skill already exists and a newer version could not be confirmed.', 'Ten skill już istnieje i nie można potwierdzić nowszej wersji.'],
+  SKILL_FORMAT: ['The folder needs a SKILL.md file and files with Windows-compatible names.', 'Katalog musi zawierać plik SKILL.md i pliki o nazwach obsługiwanych przez Windows.'],
   SKILL_TOO_LARGE: ['The skill or its repository exceeds the import limits.', 'Skill lub jego repozytorium przekracza limity importu.'],
   BUSY: ['Another operation is in progress.', 'Trwa inna operacja.'],
   INVALID_INPUT: ['Check the entered values and try again.', 'Sprawdź wprowadzone wartości i spróbuj ponownie.'],
   CLI_UNSUPPORTED: ['This operation requires Codex CLI 0.172.0.', 'Ta operacja wymaga Codex CLI 0.172.0.'],
+  SESSION_DELETE_ACTIVE: ['Close the active Codex session before deleting it.', 'Zamknij aktywną sesję Codexa, aby ją usunąć.'],
   SESSION_ACTIVE: ['Close this profile’s CLI window before changing its credentials.', 'Zamknij konsolę tego profilu przed zmianą uwierzytelnienia.'],
   SESSION_CONTEXT_EMPTY: ['This session has no saved text messages to share.', 'W tej sesji brakuje zapisanych wiadomości tekstowych do przekazania.'],
   SESSION_HISTORY_TOO_LARGE: ['This conversation is too large to transfer in one operation.', 'Ta rozmowa jest za duża, aby przenieść ją w jednej operacji.'],

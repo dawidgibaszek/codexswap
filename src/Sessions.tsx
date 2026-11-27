@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, CircleAlert, Folder, RefreshCw, Search, Star, Terminal } from 'lucide-react';
+import { ArrowDownUp, ArrowUpRight, CircleAlert, Folder, RefreshCw, Search, Star, Terminal, Trash2 } from 'lucide-react';
 import { errors, formatDate, relative, type Payload, type Profile, type Session } from './model';
 
 type Page = {
@@ -11,6 +11,11 @@ type Page = {
 };
 
 const emptyPage: Page = { profile: '', phase: 'idle', items: [], more: false };
+
+const sorts = ['recent', 'oldest', 'name', 'account', 'favorites'] as const;
+type Sort = typeof sorts[number];
+
+const sessionName = (item: Session) => item.name || item.cwd.split(/[\\/]/).filter(Boolean).at(-1) || item.cwd;
 
 export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, t, language, onResume, onShare }: {
   profiles: Profile[];
@@ -27,6 +32,8 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
   const [page, setPage] = useState<Page>(emptyPage);
   const [query, setQuery] = useState('');
   const [favorites, setFavorites] = useState(false);
+  const [sort, setSort] = useState<Sort>('recent');
+  const deleting = useRef(false);
   const sequence = useRef(0);
   const refreshOnReturn = useRef(false);
   const current = page.profile === profileId ? page : emptyPage;
@@ -48,7 +55,7 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
 
   useEffect(() => {
     const onFocus = () => {
-      if (!profileId || !cli || (!onResume && document.querySelector('dialog[open]'))) return;
+      if (deleting.current || !profileId || !cli || (!onResume && document.querySelector('dialog[open]'))) return;
       if (busy || current.phase === 'loading') refreshOnReturn.current = true;
       else void load();
     };
@@ -58,6 +65,33 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
 
   const items = current.items.filter((item) => (!favorites || item.favorite) &&
     [item.name, item.cwd, item.id].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const account = (item: Session) => item.source === 'desktop' ? 'Codex Desktop'
+    : profiles.find((profile) => profile.id === (item.source ?? profileId))?.name ?? '';
+  items.sort((a, b) => {
+    switch (sort) {
+      case 'oldest': return a.updatedAt - b.updatedAt;
+      case 'name': return sessionName(a).localeCompare(sessionName(b), language) || b.updatedAt - a.updatedAt;
+      case 'account': return account(a).localeCompare(account(b), language) || b.updatedAt - a.updatedAt;
+      case 'favorites': return Number(b.favorite) - Number(a.favorite) || b.updatedAt - a.updatedAt;
+      default: return b.updatedAt - a.updatedAt;
+    }
+  });
+  const date = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' });
+
+  async function remove(item: Session, source: string) {
+    if (deleting.current) return;
+    deleting.current = true;
+    try {
+      if (await send('deleteSession', { id: source, thread: item.id }) !== true) return;
+      refreshOnReturn.current = true;
+      setPage((previous) => ({ ...previous,
+        items: previous.items.filter((row) => row.id !== item.id || (row.source ?? previous.profile) !== source),
+      }));
+    } finally {
+      deleting.current = false;
+    }
+  }
+
   const refreshing = current.phase === 'loading' || (cli && !!profileId && current.phase === 'idle');
   const profile = profiles.find((item) => item.id === profileId);
   const empty = !profileId ? t('Add an account to see its managed sessions.', 'Dodaj konto, aby zobaczyć jego zarządzane sesje.')
@@ -81,8 +115,19 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
         <RefreshCw size={15} className={refreshing ? 'spin' : ''}/>{t('Refresh sessions', 'Odśwież sesje')}
       </button>
       {!onResume && <button className="btn" aria-pressed={favorites} onClick={() => setFavorites(!favorites)}><Star size={15}/>{t('Favorites', 'Ulubione')}</button>}
+      <label className="select-wrap"><ArrowDownUp size={15}/><select aria-label={t('Sort sessions', 'Sortuj sesje')} value={sort}
+        onChange={(event) => setSort(event.target.value as Sort)}>
+        <option value="recent">{t('Most recent activity', 'Ostatnia aktywność od najnowszej')}</option>
+        <option value="oldest">{t('Oldest activity', 'Ostatnia aktywność od najstarszej')}</option>
+        <option value="name">{t('Session name A–Z', 'Nazwa sesji A–Z')}</option>
+        <option value="account">{t('Account A–Z', 'Konto A–Z')}</option>
+        <option value="favorites">{t('Favorites first', 'Ulubione najpierw')}</option>
+      </select></label>
       <label className="field-search"><Search size={15}/><input placeholder={t('Find a session…', 'Znajdź sesję…')} value={query} onChange={(e) => setQuery(e.target.value)}/></label>
     </div>
+    {current.more && sort !== 'recent' && <p className="muted session-sort-note">
+      {t('Sorting applies to the loaded sessions.', 'Sortowanie obejmuje wczytane sesje.')}
+    </p>}
     {current.phase === 'error' && items.length > 0 && <div className="notice"><CircleAlert size={16}/>{t('Refresh failed. Showing the last loaded list.', 'Odświeżanie nie powiodło się. Wyświetlam ostatnią wczytaną listę.')}</div>}
     {!!current.unavailable?.length && <div className="notice" role="status">
       <CircleAlert size={16}/>
@@ -106,8 +151,12 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
         }
       }}><Star size={17} fill={item.favorite ? 'currentColor' : 'none'}/></button>}
       <span className="truncate" title={item.cwd + ' · ' + formatDate(item.updatedAt, language) + ' · ' + item.id}>
-        <strong>{item.name || item.cwd.split(/[\\/]/).filter(Boolean).at(-1) || item.cwd}</strong>
-        <small>{item.source && (source === 'desktop' ? 'Codex Desktop · ' : (owner?.name ?? '') + ' · ')}{item.cwd} · {relative(item.updatedAt, language)} · {onResume ? item.id.slice(-8) : item.status === 'active' ? t('Active', 'Aktywna') : item.status === 'idle' ? t('Idle', 'Bezczynna') : t('Stored', 'Zapisana')}</small></span>
+        <strong>{sessionName(item)}</strong>
+        <small>{item.source && (source === 'desktop' ? 'Codex Desktop · ' : (owner?.name ?? '') + ' · ')}{item.cwd} · {onResume ? item.id.slice(-8) : item.status === 'active' ? t('Active', 'Aktywna') : item.status === 'idle' ? t('Idle', 'Bezczynna') : t('Stored', 'Zapisana')}</small>
+        <small>{t('Last active', 'Ostatnia aktywność')} · <time dateTime={new Date(item.updatedAt).toISOString()}>
+          {date.format(item.updatedAt)}
+        </time> · {relative(item.updatedAt, language)}</small></span>
+      <div className="session-actions">
       {!onResume && <>
         <button className="btn" disabled={busy} onClick={() => void send('folder', { id: source, thread: item.id })}><Folder size={15}/>{t('Folder', 'Katalog')}</button>
         <button className="btn" disabled={busy} onClick={() => void send('copySession', { id: source, thread: item.id })}>{t('Copy ID', 'Kopiuj ID')}</button>
@@ -117,6 +166,10 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
         else void send('open', { key: 'cli', id: source, thread: item.id });
       }}>{t('Resume', 'Wznów')}<ArrowUpRight size={14}/></button>}
       {onShare && <button className="btn" disabled={busy || item.status === 'active'} onClick={() => onShare(item.id, source)}>{t('Open with selected account', 'Otwórz na wybranym koncie')}</button>}
+      {!onResume && <button className="icon-btn danger-text" aria-label={t('Delete session', 'Usuń sesję')}
+        title={t('Permanently delete session', 'Usuń sesję trwale')} disabled={busy || !!owner?.running || item.status === 'active'}
+        onClick={() => void remove(item, source)}><Trash2 size={17}/></button>}
+      </div>
     </div>;
     })}</div> : <div className="empty panel" role="status" aria-busy={refreshing}>
       <div className="empty-icon">{current.phase === 'error' ? <CircleAlert size={21}/> : <Folder size={21}/>}</div><strong>{empty}</strong>
