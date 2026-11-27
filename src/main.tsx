@@ -4,17 +4,18 @@ import { version } from '../package.json';
 import {
   Activity, ArrowDownUp, ArrowRight, ArrowUpRight, Bell, Blocks, ChartNoAxesCombined, Check,
   ChevronRight, CircleAlert, Clock3, CodeXml, Command, Download, Ellipsis, ExternalLink, Folder, LayoutGrid,
-  List, ListFilter, LockKeyhole, Menu, Monitor, Moon, Plus, RefreshCw, Search, Settings2, ShieldCheck,
+  List, ListFilter, LockKeyhole, Menu, MessageSquare, Monitor, Moon, Plus, RefreshCw, Search, Settings2, ShieldCheck,
   SlidersHorizontal, Sun, Terminal, UserRoundCheck, UsersRound, X, Zap,
 } from 'lucide-react';
 import '@fontsource-variable/geist';
 import './style.css';
 import { WindowBar } from './UsageWindowBar';
 import { Sessions } from './Sessions';
+import { ChatWorkspace } from './ChatWorkspace';
 import { Skills } from './Skills';
 import {
   blank, clientNames, colors, errors, eventNames, formatDate, matches, nextReset, relative,
-  routes, type Client, type ClientKey, type Event, type Fields, type Payload, type Profile, type Route,
+  routes, type Chat, type Client, type ClientKey, type Event, type Fields, type Payload, type Profile, type Route,
   type LimitState, type Settings, type Snapshot,
 } from './model';
 
@@ -25,7 +26,7 @@ type Text = (en: string, pl: string) => string;
 type Send = (action: string, data?: Payload) => Promise<unknown>;
 type SharedAction = 'sharedLogin' | 'openProfileDesktop';
 type Overlay = { type: 'profile'; profile?: Profile } | { type: 'remove'; profile: Profile } |
-  { type: 'launch' | 'useAccount'; id: string } | { type: 'shareSession'; id: string; thread: string; target: string; client: ClientKey } |
+  { type: 'launch' | 'useAccount'; id: string } | { type: 'shareSession'; id: string; thread: string; target: string; client: ClientKey | 'chat' } |
   { type: 'diagnose'; key: ClientKey } | { type: 'command' } | { type: 'clear' } | null;
 const stateText: Record<LimitState | Profile['auth'], [string, string]> = {
   available: ['Available', 'Dostępny'], near: ['Near limit', 'Blisko limitu'], reached: ['Limit reached', 'Osiągnięto limit'],
@@ -140,6 +141,8 @@ function App() {
   const [sessionProfile, setSessionProfile] = useState('');
   const [launchHistory, setLaunchHistory] = useState('');
   const [sessionRevision, setSessionRevision] = useState(0);
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [activeChat, setActiveChat] = useState<string | null>(null);
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [activityQuery, setActivityQuery] = useState('');
@@ -164,7 +167,7 @@ function App() {
     ? shareTargets.find((profile) => profile.id === selected) ?? shareTargets[0]
     : shareTargets.find((profile) => profile.id === profileLabel);
   const availableSessionClients = {
-    cli,
+    cli, chat: cli && !!bridge?.watchChat,
     ide: cli && clients.some((client) => client.key === 'ide' && client.detected && !!client.extension),
     desktop: cli && clients.some((client) => client.key === 'desktop' && client.detected),
   };
@@ -173,6 +176,21 @@ function App() {
   const signedCount = profiles.filter((p) => p.auth === 'signedIn').length;
   const showToast = (text: string, error = false, browserAction?: SharedAction) => setToast({ text, error, browserAction });
   const navigate = (next: Route) => { setRoute(next); setMobile(false); setOverlay(null); };
+  const saveChat = (chat: Chat, add = false) => setChats((current) => {
+    const existing = current.find((item) => item.id === chat.id);
+    if (!existing) return add ? [...current, chat] : current;
+    return chat.revision > existing.revision ? current.map((item) => item.id === chat.id ? chat : item) : current;
+  });
+
+  useEffect(() => {
+    if (!bridge?.watchChat) return;
+    const unwatch = bridge.watchChat((chat) => saveChat(chat));
+    let live = true;
+    void bridge.run('chatList').then(({ value }) => {
+      if (live && Array.isArray(value)) value.forEach((chat: Chat) => saveChat(chat, true));
+    }).catch(() => {});
+    return () => { live = false; unwatch(); };
+  }, [bridge]);
 
   useEffect(() => {
     if (!bridge) return;
@@ -275,6 +293,16 @@ function App() {
     setOverlay({ type: 'useAccount', id });
   };
   const closeOverlay = () => { setOverlay(null); setToast(null); };
+  function showChat(chat: Chat) {
+    saveChat(chat, true);
+    setActiveChat(chat.id);
+    navigate('Sessions');
+  }
+  async function openChat(id: string, thread?: string) {
+    setToast(null);
+    const result = await send('chatOpen', { id, thread }) as Chat | false;
+    if (result) showChat(result);
+  }
   async function launchFromDialog(id: string, thread?: string, standardHistory = false) {
     setToast(null);
     const launched = standardHistory ? await send('openLocalHistory') : await send('open', { key: 'cli', id, thread });
@@ -302,7 +330,7 @@ function App() {
     Integrations: t('Check local clients and their supported capabilities.', 'Sprawdź lokalnych klientów i ich funkcje.'),
     Usage: t('Track account limits and upcoming resets.', 'Sprawdzaj limity kont i najbliższe resety.'),
     Skills: t('Install and browse skills for each Codex folder.', 'Instaluj i przeglądaj skille dostępne w poszczególnych katalogach Codexa.'),
-    Sessions: t('Find and resume sessions from managed CLI profiles.', 'Znajduj i wznawiaj sesje zarządzanych profili CLI.'),
+    Sessions: t('Browse your history and open conversations across accounts.', 'Przeglądaj historię i otwieraj rozmowy na różnych kontach.'),
     Automation: t('Control monitoring and limit notifications.', 'Steruj monitorowaniem i powiadomieniami o limitach.'),
     Activity: t('Review local changes, diagnostics, and usage events.', 'Przejrzyj lokalne zmiany, diagnostykę i zdarzenia limitów.'),
     Security: t('Check the local runtime and credential storage requirements.', 'Sprawdź środowisko lokalne i wymagania magazynu poświadczeń.'),
@@ -466,8 +494,19 @@ function App() {
             </div>
           </>}
           {route === 'Skills' && <Skills profiles={profiles} selected={selected} t={t} send={send}/>}
-          {route === 'Sessions' && <Sessions key={sessionRevision} profiles={profiles} profileId={profileLabel}
+          <div hidden={route !== 'Sessions'}>
+            <ChatWorkspace chats={chats} active={activeChat} select={(id) => {
+              if (!id) setSessionRevision((revision) => revision + 1);
+              setActiveChat(id);
+            }} remove={(id) => {
+              setChats((current) => current.filter((chat) => chat.id !== id));
+              setActiveChat((current) => current === id ? null : current);
+              setSessionRevision((revision) => revision + 1);
+            }} update={saveChat} send={send} t={t}/>
+          </div>
+          {route === 'Sessions' && !activeChat && <Sessions key={sessionRevision} profiles={profiles} profileId={profileLabel}
             chooseProfile={setSessionProfile} cli={cli} busy={!!busy} send={send} t={t} language={language}
+            onChat={availableSessionClients.chat ? (thread, id) => void openChat(id, thread) : undefined}
             onShare={shareTargets.length ? showSharedSession : undefined}/>}
           {route === 'Automation' && <>
             <div className="panel settings-panel"><Section title={t('Profile assignment', 'Przypisanie profilu')}/>
@@ -536,6 +575,8 @@ function App() {
     {usingAccount && !login && <Modal title={t('Use selected account', 'Użyj wybranego konta')} close={closeOverlay} wide>
       <div className="launch-profile"><Avatar profile={usingAccount}/><div className="truncate"><strong>{usingAccount.name}</strong><small>{usingAccount.email}</small></div></div>
       <div className="account-targets">
+        {availableSessionClients.chat && <button className="btn" disabled={!!busy} onClick={() => void openChat(usingAccount.id)}>
+          <MessageSquare size={16}/>{t('Start a chat', 'Rozpocznij czat')}</button>}
         <button className="btn" disabled={!cli || !!busy} onClick={() => showLaunch(usingAccount.id)}><Terminal size={16}/>{t('Open Codex CLI', 'Otwórz Codex CLI')}</button>
         <button className="btn" disabled={!cli || !!busy || !clients.some((client) => client.key === 'ide' && !!client.extension)}
           onClick={async () => { setToast(null); if (await send('openProfileIde', { id: usingAccount.id }) === true) closeOverlay(); }}><CodeXml size={16}/>{t('Open VS Code with this account', 'Otwórz VS Code z tym kontem')}</button>
@@ -573,9 +614,9 @@ function App() {
       </label>
       <label className="form-field">{t('Open in', 'Otwórz w')}
         <select aria-label={t('Open in', 'Otwórz w')} value={sharingSession.client} disabled={!!busy}
-          onChange={(event) => setOverlay({ ...sharingSession, client: event.target.value as ClientKey })}>
-          {(['cli', 'ide', 'desktop'] as const).map((client) => <option key={client} value={client} disabled={!availableSessionClients[client]}>
-            {client === 'ide' ? 'VS Code' : clientNames[client]}
+          onChange={(event) => setOverlay({ ...sharingSession, client: event.target.value as ClientKey | 'chat' })}>
+          {(['chat', 'cli', 'ide', 'desktop'] as const).map((client) => <option key={client} value={client} disabled={!availableSessionClients[client]}>
+            {client === 'chat' ? t('Chat in CodexSwap', 'Czat w CodexSwap') : client === 'ide' ? 'VS Code' : clientNames[client]}
           </option>)}
         </select>
       </label>
@@ -587,23 +628,31 @@ function App() {
           onClick={async () => {
             setToast(null);
             const { id, thread, target, client } = sharingSession;
-            if (await send('shareSession', { id, thread, target, key: client })) {
+            const result = await send('shareSession', { id, thread, target, key: client });
+            if (result) {
               setSessionRevision((revision) => revision + 1);
-              setOverlay(null);
+              if (client === 'chat') showChat(result as Chat);
+              else setOverlay(null);
             }
           }}>{t('Open conversation', 'Otwórz rozmowę')}</button>
       </div>
     </Modal>}
-    {launchingProfile && <Modal title={t('Open Codex CLI', 'Otwórz Codex CLI')} close={closeOverlay} wide>
+    {launchingProfile && <Modal title={t('Open a session', 'Otwórz sesję')} close={closeOverlay} wide>
       <div className="launch-profile"><Avatar profile={launchingProfile}/><div className="truncate">
         <strong>{launchingProfile.name}</strong><small>{[launchingProfile.email, launchingProfile.plan].filter(Boolean).join(' · ')}</small>
       </div></div>
-      <button className="btn primary fresh-session" disabled={!!busy} onClick={() => void launchFromDialog(launchingProfile.id)}>
-        <Plus size={17}/>{t('Start a new session', 'Rozpocznij nową sesję')}
-      </button>
+      <div className="button-row chat-launch-options">
+        {availableSessionClients.chat && <button className="btn primary fresh-session" disabled={!!busy || launchingProfile.running}
+          onClick={() => void openChat(launchingProfile.id)}><MessageSquare size={17}/>{t('Start a chat', 'Rozpocznij czat')}</button>}
+        <button className={'btn fresh-session' + (availableSessionClients.chat ? '' : ' primary')} disabled={!!busy} onClick={() => void launchFromDialog(launchingProfile.id)}>
+          <Plus size={17}/>{t('Start a new CLI session', 'Rozpocznij nową sesję CLI')}
+        </button>
+      </div>
       <h3 className="picker-heading">{t('Resume a saved session', 'Wznów zapisaną sesję')}</h3>
       <Sessions key={launchingProfile.id} profiles={profiles} profileId={launchHistory || launchingProfile.id} chooseProfile={setLaunchHistory} cli={cli}
-        busy={!!busy} send={send} t={t} language={language} onResume={(thread, source) => {
+        busy={!!busy} send={send} t={t} language={language}
+        onChat={availableSessionClients.chat ? (thread, source) => void openChat(source, thread) : undefined}
+        onResume={(thread, source) => {
           if (source === launchingProfile.id) void launchFromDialog(launchingProfile.id, thread);
           else showSharedSession(thread, source, launchingProfile.id);
         }}/>

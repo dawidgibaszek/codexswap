@@ -15,7 +15,7 @@ const csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inl
 const validErrors = new Set([
   'UPDATE_CHECK_FAILED', 'UPDATE_ASSET_INVALID', 'UPDATE_DOWNLOAD_FAILED', 'UPDATE_LAUNCH_FAILED', 'UPDATE_UNAVAILABLE',
   'SKILL_LINK', 'SKILL_DOWNLOAD', 'SKILL_EXISTS', 'SKILL_FORMAT', 'SKILL_TOO_LARGE',
-  'BUSY', 'INVALID_INPUT', 'PROFILE_MISSING', 'CLIENT_MISSING', 'CLI_UNSUPPORTED', 'SESSION_ACTIVE',
+  'BUSY', 'INVALID_INPUT', 'PROFILE_MISSING', 'CLIENT_MISSING', 'CLI_UNSUPPORTED', 'SESSION_ACTIVE', 'CHAT_OPEN',
   'SESSION_MISSING', 'SESSION_DELETE_ACTIVE', 'SESSION_CONTEXT_EMPTY', 'SESSION_HISTORY_TOO_LARGE', 'SESSION_TRANSFERRED_OPEN_FAILED',
   'DESKTOP_ACCOUNT_MISMATCH', 'LOGIN_REQUIRED', 'LOGIN_TIMEOUT', 'LOGIN_FAILED', 'LOGIN_RESPONSE_INVALID',
   'LOGIN_UNCONFIRMED', 'ACCOUNT_MISMATCH', 'CODEX_UNAVAILABLE', 'CODEX_REQUEST_FAILED', 'CODEX_TIMEOUT', 'UNSAFE_PATH',
@@ -232,6 +232,9 @@ async function boot() {
   manager.on('change', (view) => {
     if (!window.isDestroyed()) window.webContents.send('manager:state', view);
     refreshMenu();
+  });
+  manager.on('chat', (chat) => {
+    if (!window.isDestroyed()) window.webContents.send('manager:chat', chat);
   });
   ipcMain.handle('manager:run', async (event, action, data) => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||

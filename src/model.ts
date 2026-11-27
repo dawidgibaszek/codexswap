@@ -15,6 +15,17 @@ type StandardUsage = { status: 'error'; error: string } | { status: 'signedOut' 
 };
 export type Client = { key: ClientKey; detected: boolean | null; running: boolean | null; version: string | null; extension: string | null; supported: boolean };
 export type Session = { id: string; source?: string; name?: string; cwd: string; updatedAt: number; status: string; favorite: boolean; canResume: boolean };
+export type ChatMessage = { id: string; role: 'user' | 'assistant'; text: string };
+export type ChatApproval = {
+  token: string; kind: 'command' | 'files'; command: string; cwd: string; host: string;
+  root: string; files: string[]; reason: string; canAccept: boolean;
+};
+export type Chat = {
+  id: string; thread: string; revision: number; account: string; project: string; title?: string; model: string;
+  running: boolean; stopping: boolean; interruptible: boolean; disconnected: boolean; more: boolean;
+  notice: 'disconnected' | 'failed' | 'interrupted' | 'unsupported' | null;
+  messages: ChatMessage[]; approvals: ChatApproval[];
+};
 export type Event = { id: string; kind: string; at: number };
 export const settingsDefaults = {
   theme: 'dark', language: 'en', monitoring: false, frequency: 300, retention: 30,
@@ -38,6 +49,7 @@ export type Bridge = {
   run: (action: string, data?: Payload) => Promise<Reply>;
   watch: (callback: (snapshot: Snapshot) => void) => () => void;
   navigate: (callback: (route: string) => void) => () => void;
+  watchChat?: (callback: (chat: Chat) => void) => () => void;
 };
 declare global { interface Window { manager?: Bridge } }
 
@@ -90,6 +102,7 @@ export const eventNames: Record<string, [string, string]> = {
 };
 
 export const errors: Record<string, [string, string]> = {
+  CHAT_OPEN: ['Close the open chat tabs for this account first.', 'Najpierw zamknij otwarte karty czatu dla tego konta.'],
   UPDATE_CHECK_FAILED: ['Could not check GitHub for updates.', 'Nie udało się sprawdzić aktualizacji na GitHubie.'],
   UPDATE_ASSET_INVALID: ['Could not verify the Windows installer.', 'Nie udało się zweryfikować instalatora Windows.'],
   UPDATE_DOWNLOAD_FAILED: ['Could not download the installer.', 'Nie udało się pobrać instalatora.'],
@@ -104,7 +117,7 @@ export const errors: Record<string, [string, string]> = {
   INVALID_INPUT: ['Check the entered values and try again.', 'Sprawdź wprowadzone wartości i spróbuj ponownie.'],
   CLI_UNSUPPORTED: ['This operation requires Codex CLI 0.172.0.', 'Ta operacja wymaga Codex CLI 0.172.0.'],
   SESSION_DELETE_ACTIVE: ['Close the active Codex session before deleting it.', 'Zamknij aktywną sesję Codexa, aby ją usunąć.'],
-  SESSION_ACTIVE: ['Close this profile’s CLI window before changing its credentials.', 'Zamknij konsolę tego profilu przed zmianą uwierzytelnienia.'],
+  SESSION_ACTIVE: ['Close the running CLI window or wait for the active session to finish.', 'Zamknij otwartą konsolę CLI albo poczekaj na zakończenie aktywnej sesji.'],
   SESSION_CONTEXT_EMPTY: ['This session has no saved text messages to share.', 'W tej sesji brakuje zapisanych wiadomości tekstowych do przekazania.'],
   SESSION_HISTORY_TOO_LARGE: ['This conversation is too large to transfer in one operation.', 'Ta rozmowa jest za duża, aby przenieść ją w jednej operacji.'],
   SESSION_TRANSFERRED_OPEN_FAILED: ['The copy was saved. Open the destination client and find it in its history.', 'Kopia została zapisana. Otwórz klienta docelowego i odszukaj ją w historii.'],

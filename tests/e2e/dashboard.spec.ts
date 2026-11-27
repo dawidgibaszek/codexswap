@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { blank, type Snapshot } from '../../src/model';
+import packageInfo from '../../package.json' with { type: 'json' };
 
 const screenshots = 'artifacts/screenshots';
 function fixture(): Snapshot {
@@ -18,7 +19,9 @@ function fixture(): Snapshot {
 const shot = (page: Page, name: string) => page.screenshot({ path: screenshots + '/' + name + '.png', fullPage: true, animations: 'disabled' });
 
 test('sidebar checks for an update and installs the available version', async ({ page }) => {
-  await page.addInitScript((snapshot) => {
+  const [major, minor, patch] = packageInfo.version.split('.').map(Number);
+  const updateVersion = [major, minor, patch + 1].join('.');
+  await page.addInitScript(({ snapshot, updateVersion }) => {
     let checks = 0;
     let installed = false;
     window.manager = {
@@ -26,21 +29,86 @@ test('sidebar checks for an update and installs the available version', async ({
       navigate: () => () => {},
       run: async (action) => {
         if (action === 'snapshot') return { value: snapshot };
-        if (action === 'checkUpdate') return { value: { enabled: true, version: ++checks > 1 ? '0.1.19' : null } };
+        if (action === 'checkUpdate') return { value: { enabled: true, version: ++checks > 1 ? updateVersion : null } };
         if (action === 'installUpdate') { installed = true; return { value: true }; }
         if (action === 'fixtureInstalled') return { value: installed };
         return { error: 'INVALID_INPUT' };
       },
     };
-  }, fixture());
+  }, { snapshot: fixture(), updateVersion });
   await page.goto('/');
   const check = page.getByRole('button', { name: 'Check for updates' });
   await expect(check).toBeVisible();
   await check.click();
-  const install = page.getByRole('button', { name: 'Install CodexSwap 0.1.19' });
+  const install = page.getByRole('button', { name: 'Install CodexSwap ' + updateVersion });
   await expect(install).toBeVisible();
   await install.click();
   await expect.poll(async () => (await page.evaluate(() => window.manager!.run('fixtureInstalled'))).value).toBe(true);
+});
+
+test('sessions open separate chat tabs and keep drafts with their account', async ({ page }, testInfo) => {
+  await page.addInitScript((snapshot) => {
+    const rows = snapshot.profiles.map((profile, index) => ({
+      id: 'thread-' + index, name: 'Project ' + (index + 1), cwd: 'C:/Projects/project-' + index,
+      source: profile.id, updatedAt: Date.now(), status: 'notLoaded', canResume: true, favorite: false,
+    }));
+    const tabs = new Map<string, import('../../src/model').Chat>();
+    let receive: (chat: import('../../src/model').Chat) => void;
+    window.manager = {
+      watch: () => () => {},
+      navigate: () => () => {},
+      watchChat: (callback) => { receive = callback; return () => {}; },
+      run: async (action, data) => {
+        if (action === 'snapshot') return { value: snapshot };
+        if (action === 'chatList') return { value: [] };
+        if (action === 'sessions') return { value: { items: rows, more: false } };
+        if (action === 'chatOpen') {
+          const row = rows.find(({ id }) => id === data?.thread)!;
+          const account = snapshot.profiles.find(({ id }) => id === data?.id)!.name;
+          const tab = { id: row.id, thread: row.id, revision: 0, account, project: row.cwd, title: row.name, model: 'fixture',
+            running: false, stopping: false, interruptible: false, disconnected: false, more: false, notice: null,
+            approvals: [], messages: [{ id: 'history', role: 'assistant' as const, text: 'Saved **context**' }] };
+          tabs.set(tab.id, tab);
+          return { value: tab };
+        }
+        if (action === 'chatSend') {
+          const tab = tabs.get(data?.id as string)!;
+          const running = { ...tab, running: true, interruptible: true, revision: 1,
+            messages: [...tab.messages, { id: 'prompt', role: 'user' as const, text: String(data?.value) }] };
+          tabs.set(running.id, running);
+          return { value: running };
+        }
+        if (action === 'chatInterrupt') {
+          const tab = tabs.get(data?.id as string)!;
+          receive({ ...tab, running: false, interruptible: false, revision: 2, notice: 'interrupted' });
+          return { value: true };
+        }
+        if (action === 'chatClose') return { value: true };
+        return { error: 'INVALID_INPUT' };
+      },
+    };
+  }, fixture());
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+  const open = (name: string) => page.locator('.sessions-list > div').filter({ hasText: name })
+    .getByRole('button', { name: 'Open in chat' }).click();
+  await open('Project 1');
+  const composer = page.getByRole('textbox', { name: 'Message for Codex' });
+  await expect(page.locator('.chat-bubble strong')).toHaveText('context');
+  await composer.fill('first draft');
+  await page.getByRole('navigation', { name: 'Open sessions' }).getByRole('button', { name: 'History' }).click();
+  await open('Project 2');
+  await expect(composer).toHaveValue('');
+  await composer.fill('second prompt');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.locator('.chat-message.user')).toContainText('second prompt');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Response stopped.');
+  await page.getByRole('button', { name: 'Project 1 Studio Primary' }).click();
+  await expect(composer).toHaveValue('first draft');
+  await page.screenshot({ path: testInfo.outputPath('chat.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: 'Close chat · Project 1' }).click();
+  await expect(page.getByRole('button', { name: 'Project 2 Product Engineering' })).toBeVisible();
 });
 
 test('loading skeleton while the desktop service initializes', async ({ page }) => {
@@ -108,8 +176,8 @@ test('launch picker passes the selected account and saved session to the desktop
   await page.goto('/');
   await page.getByRole('navigation').getByRole('button', { name: 'Usage', exact: true }).click();
   await page.locator('.usage-row').filter({ hasText: 'Product Engineering' }).getByRole('button', { name: 'Open new CLI session' }).click();
-  const picker = page.getByRole('dialog', { name: 'Open Codex CLI' });
-  await picker.getByRole('button', { name: 'Start a new session' }).click();
+  const picker = page.getByRole('dialog', { name: 'Open a session' });
+  await picker.getByRole('button', { name: 'Start a new CLI session' }).click();
   await expect(picker).toBeVisible();
   await expect(picker.getByText('chosen-project', { exact: true })).toBeVisible();
   await picker.getByRole('button', { name: 'Resume', exact: true }).click();

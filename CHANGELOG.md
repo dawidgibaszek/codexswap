@@ -1,5 +1,11 @@
 # Dziennik zmian
 
+## 0.1.20 · 27 listopada 2026
+
+- W zakładce **Sesje** można rozpocząć nową rozmowę lub wznowić istniejącą w czacie CodexSwap.
+- Otwórz kilka kart na różnych kontach. Każda karta ma własny szkic, odpowiedzi na żywo w Markdown i przycisk zatrzymania pracy Codexa.
+- Czat wyświetla prośby Codexa o zgodę na wykonanie poleceń i zmiany plików. Rozmowę można też otworzyć jako powiązaną kopię na innym koncie.
+
 ## 0.1.19 · 27 listopada 2026
 
 - Dodano mały przycisk w stopce bocznej do sprawdzania aktualizacji i instalowania wykrytej wersji.

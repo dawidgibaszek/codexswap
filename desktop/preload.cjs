@@ -12,4 +12,9 @@ contextBridge.exposeInMainWorld('manager', Object.freeze({
     ipcRenderer.on('manager:navigate', receive);
     return () => ipcRenderer.removeListener('manager:navigate', receive);
   },
+  watchChat: (callback) => {
+    const receive = (_event, value) => callback(value);
+    ipcRenderer.on('manager:chat', receive);
+    return () => ipcRenderer.removeListener('manager:chat', receive);
+  },
 }));

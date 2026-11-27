@@ -4,6 +4,7 @@
 | --- | --- |
 | [Electron](https://github.com/electron/electron) | MIT. Pakiet zawiera licencje Chromium i pozostałych komponentów Electron |
 | [React i React DOM](https://github.com/facebook/react) | MIT |
+| [react-markdown](https://github.com/remarkjs/react-markdown) | MIT |
 | [Lucide](https://github.com/lucide-icons/lucide) | ISC i MIT zgodnie z plikiem LICENSE projektu |
 | [Geist](https://github.com/vercel/geist-font) | SIL Open Font License 1.1 |
 | [Node.js](https://github.com/nodejs/node) | MIT i licencje komponentów dostarczanych przez dystrybucję |

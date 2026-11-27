@@ -36,21 +36,38 @@ export class AppServer extends EventEmitter {
 
   #receive(chunk) {
     this.#buffer += chunk;
-    if (this.#buffer.length > 2_000_000) return this.close();
     const lines = this.#buffer.split('\n');
     this.#buffer = lines.pop();
+    if (this.#buffer.length > 2_000_000) return this.close();
     for (const line of lines) {
+      if (line.length > 2_000_000) return this.close();
       let message;
       try { message = JSON.parse(line); } catch { continue; }
       if (!message || typeof message !== 'object') continue;
       if (message.method === 'account/login/completed') this.emit('login', message.params);
+      if (typeof message.method === 'string') {
+        if (typeof message.id === 'string' || Number.isSafeInteger(message.id)) {
+          this.emit('serverRequest', message);
+        } else this.emit('notification', message.method, message.params);
+        continue;
+      }
       const ticket = this.#pending.get(message.id);
-      if (message.method || !ticket) continue;
+      if (!ticket) continue;
       this.#pending.delete(message.id);
       clearTimeout(ticket.timer);
       if (message.error) ticket.reject(new Error('CODEX_REQUEST_FAILED'));
       else ticket.resolve(message.result);
     }
+  }
+
+  reply(id, result) {
+    if (this.#closed) throw new Error('CODEX_UNAVAILABLE');
+    this.#child.stdin.write(JSON.stringify({ id, result }) + '\n');
+  }
+
+  rejectRequest(id) {
+    if (this.#closed) return;
+    this.#child.stdin.write(JSON.stringify({ id, error: { code: -32601, message: 'Request not supported' } }) + '\n');
   }
 
   request(method, params, timeout = 15000) {

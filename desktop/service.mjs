@@ -11,6 +11,7 @@ import { AppServer, accountKey, accountView, limitEvidence, usageState, windowsV
 import { forkSession, readSessionMessages } from './session-transfer.mjs';
 import { validSetting } from './store.mjs';
 import { recentSessionUsage } from './session-usage.mjs';
+import { Chat } from './chat.mjs';
 
 const adapters = { cli, ide, desktop };
 const refreshErrors = new Set(['PROFILE_CONFIG_UNSUPPORTED', 'UNEXPECTED_PROFILE_FILE', 'UNSAFE_PATH', 'ACCOUNT_MISMATCH',
@@ -43,6 +44,7 @@ export class Manager extends EventEmitter {
   servers = new Set();
   retries = new Map();
   sessions = new Map();
+  chats = new Map();
   monitoringStopped = false;
   nextCycle = 0;
   canceled = false;
@@ -522,7 +524,9 @@ export class Manager extends EventEmitter {
     const history = this.sessions.get(id);
     const item = history?.items.find((entry) => entry.id === thread);
     if (!item || (id === 'desktop' && !history.owner)) throw new Error('SESSION_MISSING');
-    if (item.status === 'active' || (id !== 'desktop' && this.store.pid(id))) throw new Error('SESSION_DELETE_ACTIVE');
+    if (item.status === 'active' || this.findChat(id, thread) || (id !== 'desktop' && this.store.pid(id))) {
+      throw new Error('SESSION_DELETE_ACTIVE');
+    }
     if (!await this.system.confirmDeleteSession(item, id === 'desktop' ? 'Codex Desktop' : this.store.profile(id).name)) return false;
 
     const remove = async (server) => {
@@ -548,15 +552,16 @@ export class Manager extends EventEmitter {
   }
 
   async shareSession(id, target, thread, client = 'cli') {
-    if (!identifier.test(thread) || !Object.hasOwn(adapters, client)) throw new Error('INVALID_INPUT');
+    if (!identifier.test(thread) || (client !== 'chat' && !Object.hasOwn(adapters, client))) throw new Error('INVALID_INPUT');
     if (this.store.profile(target).auth !== 'signedIn') throw new Error('LOGIN_REQUIRED');
-    if (client === 'cli' && this.store.pid(target)) throw new Error('SESSION_ACTIVE');
+    if (['cli', 'chat'].includes(client) && this.store.pid(target)) throw new Error('SESSION_ACTIVE');
+    if (client === 'cli' && this.findChat(target)) throw new Error('CHAT_OPEN');
     if (client === 'desktop' && !this.clients.desktop?.detected) throw new Error('CLIENT_MISSING');
     if (client === 'ide' && !this.clients.ide?.extension) throw new Error('IDE_PROFILE_UNSUPPORTED');
     const source = this.sessions.get(id);
     const session = source?.items.find((item) => item.id === thread);
     if (!session || (id === 'desktop' && !source.owner)) throw new Error('SESSION_MISSING');
-    if (session.status === 'active') throw new Error('SESSION_ACTIVE');
+    if (session.status === 'active' || this.findChat(id, thread)?.running) throw new Error('SESSION_ACTIVE');
     if (client === 'ide') await this.requireIdeClosed();
     const project = await plainPath(await realpath(session.cwd), true);
     const destination = client === 'desktop' ? 'desktop' : target;
@@ -586,6 +591,7 @@ export class Manager extends EventEmitter {
       await this.withDesktopHistory(target, () => {});
     }
     try {
+      if (client === 'chat') return await this.openChat(target, project, openId, session.name);
       if (client === 'desktop') await this.system.openDesktopThread(openId);
       else if (client === 'ide') await this.openProfileIde(target, project);
       else {
@@ -600,6 +606,70 @@ export class Manager extends EventEmitter {
       throw error;
     }
     return true;
+  }
+
+  findChat(profile, thread) {
+    return [...this.chats.values()].find((chat) => !chat.disconnected &&
+      chat.profile === profile && (thread === undefined || chat.thread === thread));
+  }
+
+  async openChat(profile, project, thread, title) {
+    const account = this.store.profile(profile);
+    if (account.auth !== 'signedIn') throw new Error('LOGIN_REQUIRED');
+    const existing = thread && this.findChat(profile, thread);
+    if (existing) return existing.snapshot();
+    if (this.store.pid(profile)) throw new Error('SESSION_ACTIVE');
+    if (!project && thread !== undefined) {
+      if (typeof thread !== 'string' || !identifier.test(thread)) throw new Error('INVALID_INPUT');
+      const item = this.sessions.get(profile)?.items.find(({ id }) => id === thread);
+      if (!item) throw new Error('SESSION_MISSING');
+      if (item.status === 'active') throw new Error('SESSION_ACTIVE');
+      ({ cwd: project, name: title } = item);
+    }
+    const bin = this.bin;
+    if (!project) project = await this.system.chooseDirectory();
+    if (!project) return false;
+    project = await plainPath(await realpath(project), true);
+    const home = await profileHome(this.root, profile);
+    const server = new AppServer(bin, home, { requiredWorkspace: account.workspaceId || undefined });
+    this.servers.add(server);
+    server.once('closed', () => this.servers.delete(server));
+    const verify = async () => {
+      if (await this.checkLogin(server, profile) !== 'signedIn') throw new Error('LOGIN_REQUIRED');
+    };
+    const chat = new Chat({
+      server, profile, account: account.name, project, title, thread, verify,
+      publish: (snapshot) => this.emit('chat', snapshot),
+    });
+    try {
+      await server.init();
+      await verify();
+      const snapshot = await chat.open();
+      this.chats.set(chat.id, chat);
+      this.store.log(thread ? 'sessionResumed' : 'clientOpened');
+      return snapshot;
+    } catch (error) {
+      await chat.close();
+      throw error;
+    }
+  }
+
+  async runChat(action, { id, value }) {
+    if (action === 'chatList') return [...this.chats.values()].map((chat) => chat.snapshot());
+    const chat = this.chats.get(id);
+    if (!chat) throw new Error('SESSION_MISSING');
+    if (action === 'chatSend') return chat.send(value);
+    if (action === 'chatInterrupt') return chat.interrupt();
+    if (action === 'chatOlder') return chat.cursor ? chat.loadHistory() : chat.snapshot();
+    if (action === 'chatAccept' || action === 'chatDecline') return chat.decide(value, action === 'chatAccept');
+    if (action === 'chatClose') {
+      if (chat.closing) return false;
+      await chat.close(true);
+      this.chats.delete(id);
+      this.sessions.delete(chat.profile);
+      return true;
+    }
+    throw new Error('INVALID_INPUT');
   }
 
   async openClient(key, id, thread) {
@@ -624,6 +694,7 @@ export class Manager extends EventEmitter {
   }
 
   async openCliSession(profile, cwd, resumeId) {
+    if (this.findChat(profile)) throw new Error('CHAT_OPEN');
     const bin = this.bin;
     const project = await plainPath(await realpath(cwd), true);
     await this.rpc(profile, async (server) => {
@@ -650,17 +721,22 @@ export class Manager extends EventEmitter {
 
   stop() {
     clearInterval(this.timer);
+    for (const chat of this.chats.values()) chat.close();
     for (const server of this.servers) server.close();
   }
 
   async run(action, data = {}) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('INVALID_INPUT');
-    const values = Object.values(data);
-    if (values.length > 10 || values.some((item) => item !== undefined &&
-      !['string', 'number', 'boolean'].includes(typeof item) || typeof item === 'string' && item.length > 1024)) {
+    const entries = Object.entries(data);
+    if (entries.length > 10 || entries.some(([field, item]) => item !== undefined &&
+      !['string', 'number', 'boolean'].includes(typeof item) || typeof item === 'string' &&
+      item.length > (action === 'chatSend' && field === 'value' ? 32000 : 1024))) {
       throw new Error('INVALID_INPUT');
     }
     const { id, target, key, value, thread } = data;
+    if (['chatList', 'chatSend', 'chatInterrupt', 'chatOlder', 'chatAccept', 'chatDecline', 'chatClose'].includes(action)) {
+      return this.runChat(action, data);
+    }
     if (action === 'snapshot') return this.view();
     if (action === 'cancelLogin') {
       if (this.busy === 'login') { this.canceled = true; this.cancelLogin?.(); }
@@ -730,6 +806,7 @@ export class Manager extends EventEmitter {
       },
       remove: async () => {
         const row = this.store.profile(id);
+        if (this.findChat(id)) throw new Error('CHAT_OPEN');
         if (this.store.pid(id)) throw new Error('SESSION_ACTIVE');
         // A profile that has never attempted login has no credential entry.
         const attempts = this.store.readSetting('loginAttempts') ?? [];
@@ -743,6 +820,7 @@ export class Manager extends EventEmitter {
       },
       refresh: () => this.refresh(id),
       open: () => this.openClient(key, id, thread),
+      chatOpen: () => this.openChat(id, undefined, thread),
       openProfileIde: () => this.openProfileIde(id),
       closeCodexClients: () => this.closeCodexClients(),
       openLocalHistory: async () => {
@@ -780,6 +858,7 @@ export class Manager extends EventEmitter {
     if (action === 'login') {
       if (this.busy) throw new Error('BUSY');
       this.store.profile(id);
+      if (this.findChat(id)) throw new Error('CHAT_OPEN');
       return this.signIn(id);
     }
     if (action === 'sharedLogin') return this.applySharedLogin(id, { allowBrowser: value === true });

@@ -10,6 +10,7 @@ import { AppServer, accountKey, accountView, limitEvidence, sessionView, usageSt
 import { readSessionMessages } from '../desktop/session-transfer.mjs';
 import { allowedLoginUrl, codexEnvironment, profileHome, runFile, uuid } from '../desktop/platform.mjs';
 import { Manager } from '../desktop/service.mjs';
+import { Chat } from '../desktop/chat.mjs';
 import { recentSessionUsage } from '../desktop/session-usage.mjs';
 import { detect as detectCli, sharedStoreConfig } from '../desktop/adapters/cli.mjs';
 import { open as openIde } from '../desktop/adapters/ide.mjs';
@@ -272,6 +273,74 @@ test('mock app-server handles handshake, sanitized failures and timeouts', async
   assert.throws(() => process.kill(server.pid, 0), { code: 'ESRCH' });
 });
 
+test('chat streams through stdio and scopes interrupt and approvals to the correct connection', async (t) => {
+  const home = await temp(t);
+  await writeFile(path.join(home, 'app-server'), `
+    const { randomUUID } = require('node:crypto');
+    const threadId = randomUUID();
+    const notify = (method, values) => console.log(JSON.stringify({ method, params: { threadId, ...values } }));
+    const reply = (id, result) => console.log(JSON.stringify({id, result}));
+    require('node:readline').createInterface({input:process.stdin}).on('line', (line) => {
+      const request = JSON.parse(line);
+      if (request.method === 'initialize') reply(request.id, {});
+      if (request.method === 'thread/start') reply(request.id, { thread: { id: threadId }, model: 'fixture' });
+      if (request.method === 'turn/start') {
+        notify('turn/started', { turn: { id: 'turn' } });
+        reply(request.id, { turn: { id: 'turn' } });
+        notify('item/completed', { turnId: 'turn', item: { type: 'userMessage', id: 'user', content: request.params.input } });
+        notify('item/agentMessage/delta', { turnId: 'turn', itemId: 'answer', delta: 'Streaming' });
+        if (request.params.input[0].text === 'Second prompt') {
+          notify('item/started', { turnId: 'turn', item: { type: 'fileChange', id: 'patch', changes: [{ path: 'fixture.txt' }] } });
+          console.log(JSON.stringify({ id: 'approve', method: 'item/fileChange/requestApproval',
+            params: { threadId, turnId: 'turn', itemId: 'patch' } }));
+        } else {
+          console.log(JSON.stringify({ id: 'approve', method: 'item/commandExecution/requestApproval',
+            params: { threadId, turnId: 'turn', command: 'echo fixture' } }));
+        }
+      }
+      if (request.id === 'approve') {
+        notify('item/completed', { turnId: 'turn', item: { type: 'agentMessage', id: 'answer', text: request.result.decision } });
+        notify('turn/completed', { turn: { id: 'turn', status: 'completed' } });
+      }
+      if (request.method === 'turn/interrupt') {
+        reply(request.id, {});
+        notify('turn/completed', { turn: { id: 'turn', status: 'interrupted' } });
+      }
+    });
+  `);
+  const makeChat = (account) => {
+    const server = new AppServer(process.execPath, home);
+    return new Chat({ account, server, project: home, verify: async () => {}, publish: () => {} });
+  };
+  const [first, second] = ['First fixture', 'Second fixture'].map(makeChat);
+  async function waitFor(condition) {
+    for (let retry = 0; retry < 100; retry++) {
+      if (condition()) return;
+      await delay(10);
+    }
+    assert.fail('Timed out waiting for chat state');
+  }
+  try {
+    await Promise.all([first, second].map(async (chat) => { await chat.server.init(); await chat.open(); }));
+    await Promise.all([first.send('First prompt'), second.send('Second prompt')]);
+    await waitFor(() => first.snapshot().approvals.length && second.snapshot().approvals.length);
+    assert.deepEqual(first.snapshot().messages.map(({ text }) => text), ['First prompt', 'Streaming']);
+    assert.deepEqual(second.snapshot().messages.map(({ text }) => text), ['Second prompt', 'Streaming']);
+    const approval = first.snapshot().approvals[0];
+    const fileApproval = second.snapshot().approvals[0];
+    assert.equal(fileApproval.canAccept, true);
+    assert.deepEqual(fileApproval.files, ['fixture.txt']);
+    assert.throws(() => second.decide(approval.token, true), /INVALID_INPUT/);
+    first.decide(approval.token, true);
+    await second.interrupt();
+    await waitFor(() => !first.running && !second.running);
+    assert.equal(first.snapshot().messages.at(-1).text, 'accept');
+    assert.equal(second.snapshot().notice, 'interrupted');
+  } finally {
+    await Promise.all([first.close(), second.close()]);
+  }
+});
+
 test('manager rejects undeclared commands and protects an active CLI profile', async () => {
   const db = new Store(':memory:');
   const manager = new Manager(db, '', {});
@@ -475,8 +544,24 @@ test('local Codex lists the most recently updated sessions in the correct profil
     assert.equal(db.favorites(id).has(newer), false);
     assert.equal(db.sessionGroups().has(id + '/' + newer), false);
     assert.equal((await manager.run('sessions', { id: emptyId })).items[0].id, copyId);
-
-  } finally { db.db.close(); }
+    const chat = await manager.run('chatOpen', { id: emptyId, thread: copyId });
+    assert.equal(chat.thread, copyId);
+    assert.deepEqual(chat.messages.map(({ text }) => text), ['Synthetic turn', 'Synthetic response']);
+    assert.equal((await manager.run('chatOpen', { id: emptyId, thread: copyId })).id, chat.id);
+    await assert.rejects(manager.run('deleteSession', { id: emptyId, thread: copyId }), /SESSION_DELETE_ACTIVE/);
+    const secondChat = await manager.run('shareSession', { id: emptyId, target: id, thread: copyId, key: 'chat' });
+    assert.notEqual(secondChat.thread, copyId);
+    assert.notEqual(secondChat.account, chat.account);
+    assert.deepEqual(secondChat.messages.map(({ text }) => text), ['Synthetic turn', 'Synthetic response']);
+    assert.equal((await manager.run('chatList')).length, 2);
+    await manager.run('chatClose', { id: chat.id });
+    await manager.run('chatClose', { id: secondChat.id });
+    manager.system.chooseDirectory = async () => root;
+    const freshChat = await manager.run('chatOpen', { id });
+    assert.match(freshChat.thread, uuid);
+    assert.deepEqual(freshChat.messages, []);
+    await manager.run('chatClose', { id: freshChat.id });
+  } finally { manager.stop(); db.db.close(); }
 });
 
 test('shared CLI login confirms the target before writing the keyring setting', async (t) => {

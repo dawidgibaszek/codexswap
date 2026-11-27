@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDownUp, ArrowUpRight, CircleAlert, Folder, RefreshCw, Search, Star, Terminal, Trash2 } from 'lucide-react';
+import { ArrowDownUp, ArrowUpRight, CircleAlert, Folder, MessageSquare, RefreshCw, Search, Star, Terminal, Trash2 } from 'lucide-react';
 import { errors, formatDate, relative, type Payload, type Profile, type Session } from './model';
 
 type Page = {
@@ -17,7 +17,7 @@ type Sort = typeof sorts[number];
 
 const sessionName = (item: Session) => item.name || item.cwd.split(/[\\/]/).filter(Boolean).at(-1) || item.cwd;
 
-export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, t, language, onResume, onShare }: {
+export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, t, language, onResume, onShare, onChat }: {
   profiles: Profile[];
   profileId: string;
   chooseProfile: (id: string) => void;
@@ -28,6 +28,7 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
   language: string;
   onResume?: (id: string, source: string) => void;
   onShare?: (id: string, source: string) => void;
+  onChat?: (id: string, source: string) => void;
 }) {
   const [page, setPage] = useState<Page>(emptyPage);
   const [query, setQuery] = useState('');
@@ -157,6 +158,9 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
           {date.format(item.updatedAt)}
         </time> · {relative(item.updatedAt, language)}</small></span>
       <div className="session-actions">
+      {onChat && source !== 'desktop' && <button className="btn chat-row-action"
+        disabled={busy || owner?.auth !== 'signedIn' || !!owner?.running || item.status === 'active'}
+        onClick={() => onChat(item.id, source)}><MessageSquare size={15}/>{t('Open in chat', 'Otwórz w czacie')}</button>}
       {!onResume && <>
         <button className="btn" disabled={busy} onClick={() => void send('folder', { id: source, thread: item.id })}><Folder size={15}/>{t('Folder', 'Katalog')}</button>
         <button className="btn" disabled={busy} onClick={() => void send('copySession', { id: source, thread: item.id })}>{t('Copy ID', 'Kopiuj ID')}</button>
