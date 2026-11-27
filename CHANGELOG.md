@@ -1,5 +1,9 @@
 # Dziennik zmian
 
+## 0.1.17 · 27 listopada 2026
+
+- Menedżer akceptuje ustawienia modelu, poziomu rozumowania, podsumowania i szczegółowości zapisane przez Codexa w konfiguracji profilu.
+
 ## 0.1.16 · 27 listopada 2026
 
 - Aplikacja sprawdza wydania na GitHubie, informuje o aktualizacji i uruchamia instalator po zatwierdzeniu i sprawdzeniu SHA-256.

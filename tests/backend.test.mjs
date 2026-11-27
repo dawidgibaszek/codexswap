@@ -99,6 +99,9 @@ test('Windows CLI preferences allow refresh and extra profile settings produce a
     await writeFile(file, '[tui]\nscreen_reader_detection_done = true\n[windows]\nsandbox = "' + sandbox + '"\n');
     assert.deepEqual(await manager.refresh(id), { updated: 1, errors: 0 });
   }
+  await writeFile(file, 'model = "gpt-5.4"\nmodel_reasoning_effort = "high"\n'
+    + 'model_reasoning_summary = "auto"\nmodel_verbosity = "medium"\n');
+  assert.deepEqual(await manager.refresh(id), { updated: 1, errors: 0 });
   const project = '[projects.' + JSON.stringify(path.join(root, 'example project')) + ']\n';
   const modelNotice = '[tui.model_availability_nux]\n"fixture-model" = ';
   for (const config of ['[windows]\nsandbox="custom"', '[tui]\nscreen_reader_detection_done="true"',
@@ -111,7 +114,7 @@ test('Windows CLI preferences allow refresh and extra profile settings produce a
     assert.equal(store.profile(id).error, 'PROFILE_CONFIG_UNSUPPORTED');
     assert.equal(store.profiles[0].state, 'stale');
   }
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   await writeFile(file, '# Written by Codex\nwindows.sandbox = "elevated"\ncli_auth_credentials_store = "keyring"\n'
     + project + 'trust_level="trusted"\n[projects.' + JSON.stringify(path.join(root, 'other project')) + ']\ntrust_level="untrusted"\n'
     + modelNotice + '3\n');

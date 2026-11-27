@@ -60,6 +60,11 @@ async function checkProfileConfig(file) {
     catch { throw new Error('PROFILE_CONFIG_UNSUPPORTED'); }
     for (const [section, table] of Object.entries(settings)) {
       if (section === 'cli_auth_credentials_store' && table === 'keyring') continue;
+      if (section === 'model' && safeString(table, 120) && table.length > 0) continue;
+      if (section === 'model_reasoning_effort' &&
+          ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(table)) continue;
+      if (section === 'model_reasoning_summary' && ['auto', 'concise', 'detailed', 'none'].includes(table)) continue;
+      if (section === 'model_verbosity' && ['low', 'medium', 'high'].includes(table)) continue;
       if (section === 'projects' && isTable(table) && Object.entries(table).every(([directory, project]) =>
         safeString(directory, 32767) && path.isAbsolute(directory) && isTable(project)
         && Object.keys(project).length === 1 && ['trusted', 'untrusted'].includes(project.trust_level))) continue;
