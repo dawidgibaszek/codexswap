@@ -13,18 +13,14 @@ import { WindowBar } from './UsageWindowBar';
 import { Sessions } from './Sessions';
 import { Skills } from './Skills';
 import {
-  blank, clientNames, colors, errors, eventNames, formatDate, makeDemo, matches, nextReset, relative,
+  blank, clientNames, colors, errors, eventNames, formatDate, matches, nextReset, relative,
   routes, type Client, type ClientKey, type Event, type Fields, type Payload, type Profile, type Route,
-  type LimitState, type Session, type Settings, type Snapshot,
+  type LimitState, type Settings, type Snapshot,
 } from './model';
 
 const navIcons = [LayoutGrid, UsersRound, Monitor, ChartNoAxesCombined, Folder, Zap, Activity, ShieldCheck, Settings2, Blocks];
 const routePl = ['Przegląd', 'Konta', 'Integracje', 'Limity', 'Sesje', 'Automatyzacja', 'Historia', 'Bezpieczeństwo', 'Ustawienia', 'Skille'];
 const clientIcons = { cli: Terminal, ide: CodeXml, desktop: Monitor };
-const sampleSessions: Session[] = [
-  { id: 'demo-session-1', cwd: 'C:\\Projects\\studio-portal', updatedAt: Date.now() - 1200000, status: 'idle', favorite: true, canResume: true },
-  { id: 'demo-session-2', cwd: 'C:\\Projects\\design-system', updatedAt: Date.now() - 9600000, status: 'notLoaded', favorite: false, canResume: true },
-];
 type Text = (en: string, pl: string) => string;
 type Send = (action: string, data?: Payload) => Promise<unknown>;
 type SharedAction = 'sharedLogin' | 'openProfileDesktop';
@@ -131,8 +127,6 @@ function Events({ events, t, language }: { events: Event[]; t: Text; language: s
 function App() {
   const bridge = window.manager;
   const [real, setReal] = useState<Snapshot>(blank);
-  const [demo, setDemo] = useState(() => !bridge);
-  const [sample, setSample] = useState(() => makeDemo());
   const [loading, setLoading] = useState(!!bridge);
   const [route, setRoute] = useState<Route>('Overview');
   const [overlay, setOverlay] = useState<Overlay>(null);
@@ -148,11 +142,10 @@ function App() {
   const [sessionRevision, setSessionRevision] = useState(0);
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [demoSessions, setDemoSessions] = useState(sampleSessions);
   const [activityQuery, setActivityQuery] = useState('');
   const [activityOrder, setActivityOrder] = useState('new');
   const [activityType, setActivityType] = useState('all');
-  const snapshot = demo ? sample : real;
+  const snapshot = real;
   const standard = snapshot.standardUsage?.status === 'ready' ? snapshot.standardUsage : null;
   const { profiles, clients, settings, lastScan, lastSync, activity, selected, cliProfile, busy, login, security } = snapshot;
   const current = profiles.find((p) => p.id === cliProfile);
@@ -162,9 +155,7 @@ function App() {
   const activeCli = profiles.filter((p) => p.running);
   const language = settings.language;
   const t: Text = (en, pl) => language === 'pl' ? pl : en;
-  const demoRef = useRef(demo);
   const languageRef = useRef(language);
-  demoRef.current = demo;
   languageRef.current = language;
   const cli = !!clients.find((client) => client.key === 'cli')?.supported;
   const profileLabel = profiles.some((p) => p.id === sessionProfile) ? sessionProfile : 'all';
@@ -182,21 +173,13 @@ function App() {
   const signedCount = profiles.filter((p) => p.auth === 'signedIn').length;
   const showToast = (text: string, error = false, browserAction?: SharedAction) => setToast({ text, error, browserAction });
   const navigate = (next: Route) => { setRoute(next); setMobile(false); setOverlay(null); };
-  const toggleDemo = async () => {
-    if (!bridge || real.busy) return;
-    const next = !demo;
-    const response = await bridge.run('setDemo', { value: next }).catch(() => ({ error: 'BUSY' }));
-    if (response.error) { showToast(t('Another operation is in progress.', 'Trwa inna operacja.'), true); return; }
-    setDemo(next);
-    setSessionProfile(''); setSearch(''); setFilter('all'); setToast(null); setOverlay(null);
-  };
 
   useEffect(() => {
     if (!bridge) return;
     const unwatch = bridge.watch(setReal);
-    const unnav = bridge.navigate((next) => { if (!demoRef.current && routes.includes(next as Route)) navigate(next as Route); });
+    const unnav = bridge.navigate((next) => { if (routes.includes(next as Route)) navigate(next as Route); });
     const tick = setInterval(() => {
-      if (!demoRef.current) void bridge.run('snapshot').then(({ value }) => { if (value) setReal(value as Snapshot); }).catch(() => {});
+      void bridge.run('snapshot').then(({ value }) => { if (value) setReal(value as Snapshot); }).catch(() => {});
     }, 30000);
     void bridge.run('snapshot').then(({ value }) => { if (value) setReal(value as Snapshot); })
       .catch(() => setToast({ text: 'Local desktop service unavailable', error: true })).finally(() => setLoading(false));
@@ -230,78 +213,10 @@ function App() {
     return () => clearTimeout(id);
   }, [toast, usingAccount?.id]);
 
-  function demoAction(action: string, data: Payload) {
-    const now = Date.now();
-    let kind: string | null = null;
-    const next = { ...sample };
-    const update = (fn: (p: Profile) => Profile) => { next.profiles = sample.profiles.map((p) => p.id === data.id ? fn(p) : p); };
-    switch (action) {
-      case 'add': {
-        const id = 'demo-' + crypto.randomUUID();
-        next.profiles = [...profiles, { id, name: String(data.name), color: String(data.color), avatar: String(data.avatar),
-          auth: 'signedOut', email: null, plan: null, state: 'unknown', windows: [], created: now, checked: null,
-          updated: null, running: false, error: null }];
-        next.activity = [{ id: crypto.randomUUID(), at: now, kind: 'profileAdded' }, ...next.activity];
-        setSample(next); return id;
-      }
-      case 'edit': update((p) => ({ ...p, name: String(data.name), color: String(data.color), avatar: String(data.avatar) })); kind = 'profileEdited'; break;
-      case 'login': update((p) => ({ ...p, auth: 'signedIn', checked: now, error: null })); kind = 'loginCompleted'; break;
-      case 'select': next.selected = String(data.id); if (settings.mode === 'global') next.cliProfile = next.selected;
-        next.activity = [{ id: crypto.randomUUID(), at: now, kind: 'profileSelected' }, ...next.activity];
-        setSample(next); return true;
-      case 'assignCli': next.cliProfile = String(data.id) || null; kind = 'cliAssigned'; break;
-      case 'remove': next.profiles = profiles.filter((p) => p.id !== data.id); if (selected === data.id) next.selected = null;
-        if (cliProfile === data.id) next.cliProfile = null; kind = 'profileRemoved'; break;
-      case 'move': {
-        const profile = profiles.find((p) => p.id === data.id);
-        if (profile) { next.profiles = profiles.filter((p) => p.id !== data.id); next.profiles.splice(profiles.findIndex((p) => p.id === data.target), 0, profile); }
-        break;
-      }
-      case 'settings': next.settings = { ...settings, [String(data.key)]: data.value };
-        if (data.key === 'mode') next.cliProfile = data.value === 'global' ? selected : null;
-        kind = 'settingsChanged'; break;
-      case 'pause': next.settings = { ...settings, monitoring: false }; kind = 'settingsChanged'; break;
-      case 'refresh': next.lastSync = now; next.profiles = profiles.map((p) => p.windows.length ? { ...p, updated: now } : p); kind = 'synced'; break;
-      case 'scan': next.lastScan = now; kind = 'diagnostics'; break;
-      case 'security': next.security = { at: now, renderer: true, profilePaths: false, credentialSystem: false, localOrigin: true, permissions: null }; kind = 'securityChecked'; break;
-      case 'sessions': return { items: data.id === 'demo-0' ? demoSessions : data.id === 'all'
-        ? demoSessions.map((row) => ({ ...row, source: 'demo-0' })) : [], more: false };
-      case 'deleteSession':
-        setDemoSessions(demoSessions.filter((item) => item.id !== data.thread));
-        showToast(t('Demo session deleted.', 'Usunięto sesję demonstracyjną.'));
-        return true;
-      case 'shareSession': showToast(t('Simulated opening a shared conversation', 'Symulacja otwarcia wspólnej rozmowy')); return true;
-      case 'closeCodexClients': showToast(t('Simulated closing Codex processes', 'Symulacja zamknięcia procesów Codexa')); return true;
-      case 'favorite': {
-        const items = demoSessions.map((s) => s.id === data.thread ? { ...s, favorite: !s.favorite } : s);
-        setDemoSessions(items);
-        return { items, more: false };
-      }
-      case 'clear': next.activity = []; break;
-      case 'open': case 'openLocalHistory': case 'openProfileIde': case 'openProfileDesktop':
-        showToast(t('Simulated in Demo', 'Symulacja w DEMO')); return true;
-      case 'folder': case 'export': case 'copySession':
-        showToast(t('Simulated in Demo', 'Symulacja w DEMO')); return;
-      case 'sharedLogin': showToast(t('Simulated change of standard CLI login.', 'Symulacja zmiany logowania zwykłego CLI.')); return true;
-      case 'simulateLimit': {
-        const demoTarget = profiles.find((p) => p.windows.length);
-        next.profiles = profiles.map((p) => p.id === demoTarget?.id ? { ...p, state: 'reached', updated: now,
-          windows: p.windows.map((w, i) => i === 0 ? { ...w, used: 100 } : w) } : p);
-        kind = 'limitReached'; break;
-      }
-      case 'simulateError': next.clients = clients.map((c) => c.key === 'desktop' ? { ...c, detected: false, running: false } : c); kind = 'clientLost'; break;
-    }
-    if (kind) next.activity = [{ id: crypto.randomUUID(), at: now, kind }, ...next.activity];
-    setSample(next);
-    if (kind) showToast(t(...eventNames[kind]));
-  }
-
   const send: Send = async (action, data = {}) => {
-    if (demo) return demoAction(action, data);
     try {
       const { error, value, blockingClients } = await bridge!.run(action, data);
       const tr: Text = (en, pl) => languageRef.current === 'pl' ? pl : en;
-      if (demoRef.current) return value;
       if (error) {
         const message = tr(...(errors[error] || ['The operation could not be completed.', 'Nie udało się ukończyć operacji.']));
         const processNames = { cli: 'Codex CLI', ide: 'VS Code', desktop: 'Codex Desktop' };
@@ -330,7 +245,7 @@ function App() {
       if ((action === 'importSkill' || action === 'importRepositorySkill') && typeof value === 'string') showToast(tr('Skill imported. Reopen the Codex session to use it.', 'Zaimportowano skill. Otwórz ponownie sesję Codexa, aby go użyć.'));
       return value;
     } catch {
-      if (!demoRef.current) showToast(t('Local service unavailable.', 'Usługa lokalna niedostępna.'), true);
+      showToast(t('Local service unavailable.', 'Usługa lokalna niedostępna.'), true);
       return false;
     }
   };
@@ -400,7 +315,7 @@ function App() {
       onClick={() => { if (newSessionProfile) showLaunch(newSessionProfile.id); }}>
       <Plus size={16}/>{t('New session', 'Nowa sesja')}
     </button>,
-    Settings: <button className="btn" disabled={demo || !!busy || checkingUpdate} onClick={() => void checkForUpdates()}>
+    Settings: <button className="btn" disabled={!!busy || checkingUpdate} onClick={() => void checkForUpdates()}>
       <RefreshCw size={15} className={checkingUpdate ? 'spin' : ''}/>{t('Check for updates', 'Sprawdź aktualizacje')}
     </button>,
     Integrations: <button className="btn" disabled={!!busy} onClick={() => void send('scan')}><RefreshCw size={15}/>{t('Scan clients', 'Sprawdź klientów')}</button>,
@@ -436,8 +351,7 @@ function App() {
           })}</div>)}
       </nav>
       <div className="sidebar-bottom">
-        {bridge && <button className="demo-toggle" disabled={!!real.busy} onClick={() => void toggleDemo()}><Zap size={15}/>{demo ? t('Exit demo', 'Wyjdź z DEMO') : t('Explore demo', 'Otwórz DEMO')}<ArrowUpRight size={13}/></button>}
-        <div className="app-status"><div><span><i className="green-dot"/>{t('Local workspace', 'Środowisko lokalne')}</span><small>v{version} · {clients.filter((c) => c.detected).length}/3 {t('clients', 'klientów')}</small></div>
+        <div className="app-status"><div><span><i className="green-dot"/>{t('Local workspace', 'Środowisko lokalne')}</span><small>v{version} · {clients.filter((c) => c.detected).length} {t('clients', 'klientów')}</small></div>
           <button className="icon-btn" title={t('Toggle theme', 'Przełącz motyw')} aria-label={t('Toggle theme', 'Przełącz motyw')} onClick={() => setting('theme', settings.theme === 'light' ? 'dark' : 'light')}>
             {settings.theme === 'light' ? <Moon size={16}/> : <Sun size={16}/>}</button></div>
       </div>
@@ -447,7 +361,7 @@ function App() {
         <span className="mobile-brand">Codex Manager</span></div>
       </header>
       <main id="content">
-        {!demo && availableVersion && <div className="notice update-notice">
+        {availableVersion && <div className="notice update-notice">
           <span role="status">{busy === 'installUpdate'
             ? t('Preparing the update…', 'Przygotowywanie aktualizacji…')
             : t(`CodexSwap ${availableVersion} is available.`, `Dostępna jest wersja CodexSwap ${availableVersion}.`)}</span>
@@ -458,7 +372,6 @@ function App() {
             </button>
           </div>
         </div>}
-        {demo && <div className="demo-banner"><span><Zap size={15}/>{t('Demo workspace · Simulated accounts and integrations', 'Tryb DEMO · Symulowane konta i integracje')}</span>{bridge && <button className="text-btn" onClick={() => void toggleDemo()}>{t('Exit demo', 'Wyjdź z DEMO')}<ArrowRight size={14}/></button>}</div>}
         <div className="page-head"><div><h1>{title(route)}</h1><p>{description[route]}</p></div><div className="button-row">{pageActions[route]}</div></div>
         {login && <div className="notice login-notice" role="status"><RefreshCw className="spin" size={16}/><span>{login.stage === 'browser'
           ? login.target === 'shared' ? t('Choose the indicated account in your browser to update shared Codex sign-in.', 'Wybierz wskazane konto w przeglądarce, aby zmienić wspólne logowanie Codexa.')
@@ -466,7 +379,7 @@ function App() {
           : t('Starting OpenAI sign-in…', 'Uruchamianie logowania OpenAI…')}</span><button className="btn" onClick={() => void send('cancelLogin')}>{t('Cancel', 'Anuluj')}</button></div>}
         {loading ? <div className="grid stat-grid" aria-label={t('Loading', 'Ładowanie')} aria-busy="true">{[0, 1, 2, 3].map((n) => <div className="panel skeleton" key={n}/>)}</div>
           : <>
-          {!demo && cli && route === 'Usage' && <div className="panel usage-panel">
+          {cli && route === 'Usage' && <div className="panel usage-panel">
             <Section title={t('Standard Codex CLI', 'Zwykły Codex CLI')}/>
             {standard ? <div className="usage-row">
               <div><strong>{standard.email || t('ChatGPT account', 'Konto ChatGPT')} · {standard.plan}</strong>
@@ -546,8 +459,8 @@ function App() {
                 : <div className="quiet"><CircleAlert size={16}/>{t('Add a CLI profile and sign in to see account usage.', 'Dodaj profil CLI i zaloguj się, aby sprawdzić limity.')}</div>}
             </div>
           </>}
-          {route === 'Skills' && <Skills profiles={profiles} selected={selected} demo={demo} t={t} send={send}/>}
-          {route === 'Sessions' && <Sessions key={`${demo ? 'demo' : 'local'}-${sessionRevision}`} profiles={profiles} profileId={profileLabel}
+          {route === 'Skills' && <Skills profiles={profiles} selected={selected} t={t} send={send}/>}
+          {route === 'Sessions' && <Sessions key={sessionRevision} profiles={profiles} profileId={profileLabel}
             chooseProfile={setSessionProfile} cli={cli} busy={!!busy} send={send} t={t} language={language}
             onShare={shareTargets.length ? showSharedSession : undefined}/>}
           {route === 'Automation' && <>
@@ -572,8 +485,6 @@ function App() {
               {switchRow('noticeAuth', t('Sign-in required', 'Wymagane logowanie'), t('Notify when a previously confirmed account is signed out.', 'Powiadom o wylogowaniu wcześniej potwierdzonego konta.'))}
             </div>
             <div className="notice"><ShieldCheck size={18}/><span>{t('Account changes are manual. Managed CLI windows keep the profile they started with.', 'Konto zmienia się ręcznie. Zarządzane konsole CLI zachowują profil wybrany przy uruchomieniu.')}</span></div>
-            {demo && <div className="button-row demo-actions"><button className="btn" onClick={() => void send('simulateLimit')}><Bell size={15}/>{t('Simulate limit', 'Symuluj limit')}</button>
-              <button className="btn" onClick={() => void send('simulateError')}><CircleAlert size={15}/>{t('Simulate integration failure', 'Symuluj błąd integracji')}</button></div>}
           </>}
           {route === 'Activity' && <>
             <div className="toolbar"><label className="field-search"><Search size={15}/><input placeholder={t('Search activity…', 'Szukaj zdarzeń…')} value={activityQuery} onChange={(e) => setActivityQuery(e.target.value)}/></label>

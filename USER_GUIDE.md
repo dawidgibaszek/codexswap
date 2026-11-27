@@ -5,7 +5,6 @@
 3. **Wybierz konto** na karcie zapisuje profil w Managerze i otwiera opcje uruchomienia. **Otwórz nową sesję CLI** wyświetla zapisane sesje profilu i pozwala rozpocząć sesję w wybranym folderze. **Otwórz VS Code z tym kontem** używa zapisanego logowania profilu oraz zwykłych ustawień VS Code. Zamknij istniejące okna edytora, aby uruchomić go na wybranym koncie. W trybie niezależnym domyślny profil integracji CLI ustawia się w **Automatyzacja**.
 4. W **Limity** kliknij **Odśwież**, aby pobrać limity również przy otwartej konsoli. Na karcie rozwiń **ChatGPT workspace**, żeby porównać identyfikator z polem o tej samej nazwie w `/status`. Dymek nad paskiem zawiera czas resetu. Ręczne odświeżenie od razu pobiera nową próbkę. Automatyczne odczyty zwalniają po błędach.
 5. W **Sessions** wybierz profil albo przejdź z menu konta przez **Recent sessions**. Lista wczytuje się automatycznie i zaczyna od ostatnio aktualizowanych sesji. Możesz wyszukiwać sesje, oznaczyć ulubione, otworzyć katalog lub kontynuować sesję CLI w przypisanym profilu. **Open local CLI history** otwiera oficjalny wybór sesji z katalogu używanego przez CLI poza Managerem.
-6. Wybierz **Explore demo**, aby wypróbować sześć fikcyjnych kont, ostrzeżenia i awarię integracji. **Exit demo** przywraca widok rzeczywisty.
 
 Ctrl+K otwiera wyszukiwarkę ekranów i profili. W **Settings** możesz przełączyć język i motyw, włączyć zasobnik oraz ustawić retencję historii.
 

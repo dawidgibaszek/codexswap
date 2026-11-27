@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-test('Windows desktop uses SQLite, isolated preload and distinct Demo state', async () => {
+test('Windows desktop uses SQLite and isolated preload', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'codex-manager-desktop-test-'));
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -22,12 +22,6 @@ test('Windows desktop uses SQLite, isolated preload and distinct Demo state', as
     await expect.poll(async () => (await page.evaluate(() => window.manager!.run('snapshot'))).value).toMatchObject({ busy: null });
     const add = await page.evaluate(() => window.manager!.run('add', { name: 'Desktop fixture', color: 'indigo', avatar: 'DF' }));
     expect(add.error).toBeUndefined();
-    await expect(page.getByText('Desktop fixture', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Explore demo' }).click();
-    await expect(page.locator('.profile-card')).toHaveCount(6);
-    await expect(page.getByText('Desktop fixture', { exact: true })).toHaveCount(0);
-    expect(await page.evaluate(() => window.manager!.run('add', { name: 'Blocked in demo', color: 'teal', avatar: '' }))).toEqual({ error: 'BUSY' });
-    await page.getByRole('button', { name: 'Exit demo' }).first().click();
     await expect(page.getByText('Desktop fixture', { exact: true })).toBeVisible();
     await page.getByRole('navigation').getByRole('button', { name: 'Security' }).click();
     await page.getByRole('button', { name: 'Run security check' }).click();

@@ -1,21 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { makeDemo, matches, nextReset } from '../src/model';
+import { matches, nextReset, type Profile } from '../src/model';
 import { WindowBar } from '../src/UsageWindowBar';
 
 describe('dashboard data', () => {
-  it('starts Demo with six distinct profiles without injecting data into Live', () => {
-    const fixture = makeDemo();
-    expect(new Set(fixture.profiles.map(({ id }) => id)).size).toBe(6);
-    expect(fixture.profiles.filter((p) => p.state === 'reached')).toHaveLength(1);
-    expect(fixture.profiles.filter((p) => p.auth === 'reauth')).toHaveLength(1);
-    expect(fixture.profiles.every((p) => p.email?.endsWith('@example.com'))).toBe(true);
-  });
   it('sorts resets chronologically and ignores stale windows', () => {
     const now = 1_400_000_000_000;
-    const { profiles } = makeDemo(now);
-    profiles[0].state = 'stale';
+    const profiles = [
+      { name: 'Studio', email: 'studio@example.com', state: 'stale', windows: [{ key: 'primary', used: 20, minutes: 300, reset: now + 5400000 }] },
+      { name: 'Research', state: 'near', windows: [{ key: 'primary', used: 80, minutes: 300, reset: now + 2 * 5400000 }] },
+    ] as Profile[];
     expect(nextReset(profiles, now)).toBe(now + 2 * 5400000);
     expect(nextReset(profiles, now + 86400000 * 10)).toBeNull();
     expect(matches(profiles[0], 'STUDIO')).toBe(true);

@@ -1,5 +1,11 @@
 # Dziennik zmian
 
+## 0.1.18 · 27 listopada 2026
+
+- Usunięto tryb demonstracyjny i jego symulowane działania z aplikacji.
+- Odświeżono wygląd interfejsu i zrzuty ekranu w repozytorium.
+- Usunięto poświaty i liczbę maksymalną z licznika klientów w panelu bocznym.
+
 ## 0.1.17 · 27 listopada 2026
 
 - Menedżer akceptuje ustawienia modelu, poziomu rozumowania, podsumowania i szczegółowości zapisane przez Codexa w konfiguracji profilu.

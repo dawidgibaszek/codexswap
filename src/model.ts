@@ -73,41 +73,6 @@ export function matches(profile: Profile, search: string) {
   return [profile.name, profile.email, profile.plan, profile.workspaceId].some((field) => field?.toLowerCase().includes(search.trim().toLowerCase()));
 }
 
-export function makeDemo(now = Date.now()): Snapshot {
-  const profile = (index: number, name: string, auth: Profile['auth'], state: LimitState, used?: number, weekly?: number): Profile => ({
-    id: 'demo-' + index, name, email: name.toLowerCase().replaceAll(' ', '.') + '@example.com', color: colors[index], avatar: '',
-    plan: index === 0 || index === 3 ? 'pro' : 'plus', auth, state, checked: now - 2 * 60000, created: now - index * 120000,
-    windows: used === undefined || weekly === undefined ? [] : [
-      { key: 'primary', used, minutes: 300, reset: now + (index + 1) * 5400000 },
-      { key: 'secondary', used: weekly, minutes: 10080, reset: now + (index + 3) * 86400000 },
-    ],
-    updated: used === undefined ? null : now - 2 * 60000, running: index === 0, error: index === 5 ? 'USAGE_UNAVAILABLE' : null,
-  });
-  return {
-    ...blank, settings: { ...blank.settings, monitoring: true },
-    profiles: [
-      profile(0, 'Studio Primary', 'signedIn', 'available', 24, 38),
-      profile(1, 'Product Engineering', 'signedIn', 'available', 58, 42),
-      profile(2, 'Research Lab', 'signedIn', 'near', 89, 71),
-      profile(3, 'Release Workspace', 'signedIn', 'reached', 100, 86),
-      profile(4, 'Personal Workspace', 'reauth', 'unknown'),
-      profile(5, 'Sandbox', 'signedIn', 'unknown'),
-    ],
-    clients: [
-      { key: 'cli', detected: true, running: true, version: '0.172.0', extension: null, supported: true },
-      { key: 'ide', detected: true, running: true, version: '1.148.0', extension: '26.1120.50957', supported: false },
-      { key: 'desktop', detected: true, running: false, version: '1.0.0', extension: null, supported: false },
-    ],
-    selected: 'demo-0', cliProfile: 'demo-0', lastScan: now - 2 * 60000, lastSync: now - 2 * 60000,
-    activity: [
-      { id: '1', kind: 'limitReached', at: now - 2 * 60000 },
-      { id: '2', kind: 'synced', at: now - 2 * 60000 },
-      { id: '3', kind: 'authRequired', at: now - 40 * 60000 },
-      { id: '4', kind: 'profileSelected', at: now - 95 * 60000 },
-    ],
-  };
-}
-
 export const eventNames: Record<string, [string, string]> = {
   clientDetected: ['Client detected', 'Wykryto klienta'], clientLost: ['Client disconnected', 'Utracono integrację'],
   limitReached: ['Usage limit reached', 'Osiągnięto limit'], limitNear: ['Approaching usage limit', 'Zbliża się limit'],

@@ -1,6 +1,6 @@
 # Prywatność
 
-Manager nie posiada własnego backendu internetowego, analityki, reklam ani webhooków. Zasoby interfejsu są lokalne. W trybie DEMO przetwarza wyłącznie dane demonstracyjne.
+Manager nie posiada własnego backendu internetowego, analityki, reklam ani webhooków. Zasoby interfejsu są lokalne.
 
 Zainstalowana aplikacja sprawdza publiczne wydania przez API GitHuba przy uruchomieniu i po wybraniu opcji w Ustawieniach. Po potwierdzeniu pobiera instalator z GitHuba. Zapytania o aktualizacje nie zawierają danych profili ani sesji.
 

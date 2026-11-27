@@ -2,7 +2,7 @@
   <img src="resources/icon.png" width="88" alt="CodexSwap icon">
   <h1>CodexSwap</h1>
   <p>A Windows desktop app for switching between Codex profiles, checking usage, and picking up local sessions.</p>
-  <p><strong><a href="https://github.com/dawidgibaszek/codexswap/releases/download/v0.1.17/CodexSwap-Setup-0.1.17-win-x64.exe">Download for Windows x64</a></strong> · <a href="INSTALLATION.md">Instalacja po polsku</a> · <a href="USER_GUIDE.md">Podręcznik</a></p>
+  <p><strong><a href="https://github.com/dawidgibaszek/codexswap/releases/download/v0.1.18/CodexSwap-Setup-0.1.18-win-x64.exe">Download for Windows x64</a></strong> · <a href="INSTALLATION.md">Instalacja po polsku</a> · <a href="USER_GUIDE.md">Podręcznik</a></p>
 </div>
 
 ![CodexSwap overview with fictional profiles and usage meters](artifacts/screenshots/public/overview.png)
@@ -18,24 +18,23 @@ CodexSwap installs as **Codex Manager**. It keeps each managed profile’s Codex
 | Shared history | Browse sessions across profiles and open the latest linked conversation in Codex CLI, VS Code, or Codex Desktop. A different history store receives a saved copy of the text messages. |
 | Open Codex Desktop | Use the shared Codex sign-in on Windows. When separate authorization is needed, you choose whether to open it in your browser. |
 | Manage skills | Browse skills in a local repository and import one or all into standard Codex or a managed profile. Existing skills are updated when the imported skill declares a higher numeric version in SKILL.md. You can also import from a public GitHub link. |
-| Try the app | Explore the built-in Demo with six fictional profiles before adding your own. |
 
 ## Screenshots
 
-All screenshots use fictional Demo data.
+Screenshots were captured from the Windows app with fictional accounts. No personal account data is included.
 
 | Accounts | Open a saved profile |
 | --- | --- |
-| ![Accounts with six fictional Codex profiles](artifacts/screenshots/public/accounts.png) | ![Dialog for opening CLI, VS Code, or Desktop with a selected profile](artifacts/screenshots/public/open-account.png) |
-| **Usage** | **Local sessions** |
-| ![Usage windows and reset times for demo profiles](artifacts/screenshots/public/usage.png) | ![Local session history with resume and handoff controls](artifacts/screenshots/public/sessions.png) |
+| ![Accounts with three fictional Codex profiles](artifacts/screenshots/public/accounts.png) | ![Dialog for opening CLI, VS Code, or Desktop with a selected profile](artifacts/screenshots/public/open-account.png) |
+| **Usage** | **Skills** |
+| ![Usage windows for fictional accounts](artifacts/screenshots/public/usage.png) | ![Skills import and repository controls](artifacts/screenshots/public/skills.png) |
 
 ## Get started
 
 1. Download the Windows x64 installer from [GitHub Releases](https://github.com/dawidgibaszek/codexswap/releases/latest), then launch **Codex Manager** from the Start menu.
 2. For account management, install [Codex CLI](https://learn.chatgpt.com/docs/quickstart) separately. This release supports **Codex CLI 0.172.0**. VS Code and Codex Desktop are separate installations.
 3. Open **Integrations → Scan clients**, then **Accounts → Add account**. Complete the official sign-in once for each managed profile.
-4. Choose **Use account** on a profile to open a client. Try **Explore demo** to see the app with sample data.
+4. Choose **Use account** on a profile to open a client.
 
 The installer is unsigned, so Windows may show a publisher warning. The release includes a SHA-256 checksum for the downloadable file.
 

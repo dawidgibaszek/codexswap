@@ -174,8 +174,8 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
     })}</div> : <div className="empty panel" role="status" aria-busy={refreshing}>
       <div className="empty-icon">{current.phase === 'error' ? <CircleAlert size={21}/> : <Folder size={21}/>}</div><strong>{empty}</strong>
     </div>}
-    {current.more && <button className="btn demo-actions" disabled={busy || refreshing} onClick={() => void load(true)}>{t('Load more', 'Wczytaj więcej')}</button>}
-    {!onResume && <div className="toolbar demo-actions">
+    {current.more && <button className="btn after-list-actions" disabled={busy || refreshing} onClick={() => void load(true)}>{t('Load more', 'Wczytaj więcej')}</button>}
+    {!onResume && <div className="toolbar after-list-actions">
       <span className="muted">{t('Sessions created outside the Manager stay in the local Codex CLI history.', 'Sesje utworzone poza Managerem pozostają w lokalnej historii Codex CLI.')}</span>
       <button className="btn" disabled={!cli || busy} onClick={() => void send('openLocalHistory')}><Terminal size={15}/>{t('Open local CLI history', 'Otwórz lokalną historię CLI')}<ArrowUpRight size={14}/></button>
     </div>}

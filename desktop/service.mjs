@@ -46,7 +46,6 @@ export class Manager extends EventEmitter {
   monitoringStopped = false;
   nextCycle = 0;
   canceled = false;
-  demo = false;
   constructor(store, root, system) {
     super();
     this.store = store;
@@ -641,7 +640,7 @@ export class Manager extends EventEmitter {
     this.timer = setInterval(() => {
       const now = Date.now();
       const settings = this.store.settings;
-      if (this.busy || this.demo || !settings.monitoring || now < this.nextCycle) return;
+      if (this.busy || !settings.monitoring || now < this.nextCycle) return;
       this.store.prune();
       this.nextCycle = now + settings.frequency * 1000;
       this.exclusive('refresh', () => this.refresh(null, true)).catch(() => {});
@@ -663,13 +662,6 @@ export class Manager extends EventEmitter {
     }
     const { id, target, key, value, thread } = data;
     if (action === 'snapshot') return this.view();
-    if (action === 'setDemo') {
-      if (typeof value !== 'boolean') throw new Error('INVALID_INPUT');
-      if (this.busy) throw new Error('BUSY');
-      this.demo = value;
-      return;
-    }
-    if (this.demo) throw new Error('BUSY');
     if (action === 'cancelLogin') {
       if (this.busy === 'login') { this.canceled = true; this.cancelLogin?.(); }
       return;
