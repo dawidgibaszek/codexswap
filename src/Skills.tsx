@@ -1,54 +1,89 @@
 import { useEffect, useRef, useState } from 'react';
-import { Blocks, Download, FolderOpen, RefreshCw } from 'lucide-react';
+import { Blocks, Download, FolderOpen, RefreshCw, Search } from 'lucide-react';
 import type { Payload, Profile } from './model';
 
 type Props = {
   profiles: Profile[];
-  selected: string | null;
   t: (en: string, pl: string) => string;
   send: (action: string, data?: Payload) => Promise<unknown>;
 };
 
 const standard = 'standard';
 
-export function Skills({ profiles, selected, t, send }: Props) {
-  const [target, setTarget] = useState(selected ?? standard);
+export function Skills({ profiles, t, send }: Props) {
+  const [target, setTarget] = useState(standard);
+  const [inventoryRevision, setInventoryRevision] = useState(0);
   const destination = profiles.some((profile) => profile.id === target) ? target : standard;
-  return <>
-    <label className="form-field skill-location">
-      {t('Skills folder', 'Katalog skilli')}
-      <select value={destination} onChange={(event) => setTarget(event.target.value)}>
-        <option value={standard}>{t('Standard Codex', 'Standardowy Codex')}</option>
-        {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
-      </select>
-    </label>
-    <SkillFolder key={destination} t={t} send={send} destination={destination}/>
-  </>;
+  return <div className="skill-grid">
+    <SkillInventory t={t} send={send} profiles={profiles} revision={inventoryRevision}/>
+    <SkillImport t={t} send={send} profiles={profiles} destination={destination}
+      chooseDestination={setTarget} onImport={() => setInventoryRevision((revision) => revision + 1)}/>
+  </div>;
 }
 
-function SkillFolder({ destination, t, send }: Pick<Props, 't' | 'send'> & { destination: string }) {
-  const [link, setLink] = useState('');
-  const [items, setItems] = useState<string[] | null>(null);
+type SkillFolder = { id?: string; name: string | null; items: string[] | null };
+
+function SkillInventory({ profiles, t, send, revision }: Props & { revision: number }) {
+  const [scope, setScope] = useState('all');
+  const [query, setQuery] = useState('');
+  const [folders, setFolders] = useState<SkillFolder[] | null>(null);
   const [loading, setLoading] = useState(true);
-  const [importing, setImporting] = useState(false);
-  const [revision, setRevision] = useState(0);
+  const [reload, setReload] = useState(0);
   const service = useRef(send);
   service.current = send;
-  const id = destination === standard ? undefined : destination;
-
+  const profileIds = profiles.map(({ id, name }) => JSON.stringify([id, name])).join('\n');
   useEffect(() => {
     let active = true;
     setLoading(true);
-    const result = service.current('listSkills', { id });
-    void result.then((value) => {
+    void service.current('listAllSkills').then((value) => {
       if (!active) return;
-      setItems(Array.isArray(value) ? value : null);
+      setFolders(Array.isArray(value) ? value : null);
       setLoading(false);
     });
     return () => { active = false; };
-  }, [id, revision]);
+  }, [profileIds, revision, reload]);
 
+  const currentScope = profiles.some((p) => p.id === scope) || scope === standard ? scope : 'all';
+  const visibleFolders = (folders ?? []).filter(({ id }) => currentScope === 'all' || currentScope === (id ?? standard));
+  const term = query.trim().toLowerCase();
+  const visibleSkills = visibleFolders.flatMap(({ id, name, items }) =>
+    (items ?? []).filter((skill) => skill.toLowerCase().includes(term))
+      .map((skill) => ({ key: (id ?? standard) + '/' + skill, skill, name: name ?? t('Standard Codex', 'Standardowy Codex') })));
+
+  return <section className="panel skill-panel" aria-busy={loading}>
+    <div className="skill-heading"><h2>{t('Installed skills', 'Zainstalowane skille')}</h2>
+      <button className="icon-btn" aria-label={t('Reload skills', 'Odśwież skille')} disabled={loading}
+        onClick={() => setReload((count) => count + 1)}><RefreshCw size={16} className={loading ? 'spin' : ''}/></button></div>
+    <div className="skill-filters">
+      <label className="select-wrap"><select aria-label={t('Skills account', 'Konto skilli')} value={currentScope}
+        onChange={(event) => setScope(event.target.value)}>
+        <option value="all">{t('All accounts', 'Wszystkie konta')}</option>
+        <option value={standard}>{t('Standard Codex', 'Standardowy Codex')}</option>
+        {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+      </select></label>
+      <label className="field-search"><Search size={15}/><input aria-label={t('Search skills', 'Szukaj skilli')}
+        placeholder={t('Search skills…', 'Szukaj skilli…')} value={query} onChange={(event) => setQuery(event.target.value)}/></label>
+    </div>
+    {loading && !folders ? <p role="status" className="muted">{t('Loading skills…', 'Wczytywanie skilli…')}</p>
+      : !folders ? <p role="alert">{t('Could not read the skills folders.', 'Nie udało się odczytać katalogów skilli.')}</p>
+        : visibleSkills.length ? <ul className="skill-list">{visibleSkills.map(({ key, name, skill }) =>
+          <li key={key}><Blocks size={17}/><div><strong>{skill}</strong><small>{name}</small></div></li>)}</ul>
+          : <p className="muted">{t('No skills match this view.', 'Brak skilli pasujących do tego widoku.')}</p>}
+    {visibleFolders.filter(({ items }) => !items).map(({ id, name }) => <p role="status" key={id ?? standard}>
+      {t('Could not read folder for', 'Nie udało się odczytać katalogu dla')} {name ?? t('Standard Codex', 'Standardowy Codex')}
+    </p>)}
+  </section>;
+}
+
+function SkillImport({ destination, chooseDestination, profiles, onImport, t, send }: Props & {
+  destination: string;
+  chooseDestination: (id: string) => void;
+  onImport: () => void;
+}) {
+  const [link, setLink] = useState('');
+  const [importing, setImporting] = useState(false);
   const [batch, setBatch] = useState<{ imported: number; skipped: number; failed: string[] } | null>(null);
+  const id = destination === standard ? undefined : destination;
 
   async function installAll() {
     setImporting(true);
@@ -57,7 +92,7 @@ function SkillFolder({ destination, t, send }: Pick<Props, 't' | 'send'> & { des
       const result = await send('importRepositorySkills', { id });
       if (result && typeof result === 'object') {
         setBatch(result as NonNullable<typeof batch>);
-        setRevision((count) => count + 1);
+        onImport();
       }
     } finally {
       setImporting(false);
@@ -69,16 +104,25 @@ function SkillFolder({ destination, t, send }: Pick<Props, 't' | 'send'> & { des
     try {
       if (typeof await send(name ? 'importRepositorySkill' : 'importSkill', { id, value: name ?? link.trim() }) === 'string') {
         if (!name) setLink('');
-        setRevision((count) => count + 1);
+        onImport();
       }
     } finally {
       setImporting(false);
     }
   }
 
-  return <div className="skill-grid">
-    <form className="panel skill-panel" onSubmit={(event) => { event.preventDefault(); void install(); }}>
-      <h2>{t('Import from link', 'Importuj z linku')}</h2>
+  return <section className="panel skill-panel">
+      <h2>{t('Import skills', 'Importuj skille')}</h2>
+      <label className="form-field">{t('Install into', 'Zainstaluj w')}
+        <select value={destination} disabled={importing} onChange={(event) => {
+          setBatch(null);
+          chooseDestination(event.target.value);
+        }}>
+          <option value={standard}>{t('Standard Codex', 'Standardowy Codex')}</option>
+          {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+        </select>
+      </label>
+      <form className="skill-link-form" onSubmit={(event) => { event.preventDefault(); void install(); }}>
       <label className="form-field">{t('GitHub link', 'Link z GitHuba')}
         <input type="url" required maxLength={1024} value={link} disabled={importing}
           placeholder="https://github.com/…" aria-describedby="skill-link-help" onChange={(event) => setLink(event.target.value)}/>
@@ -89,23 +133,14 @@ function SkillFolder({ destination, t, send }: Pick<Props, 't' | 'send'> & { des
         {importing ? <RefreshCw size={16} className="spin"/> : <Download size={16}/>}
         {importing ? t('Importing…', 'Importowanie…') : t('Import skill', 'Importuj skill')}
       </button>
-    </form>
-    <section className="panel skill-panel" aria-busy={loading}>
-      <div className="skill-heading"><h2>{t('Installed skills', 'Zainstalowane skille')}</h2>
-        <button className="icon-btn" aria-label={t('Reload skills', 'Odśwież skille')} disabled={loading || importing}
-          onClick={() => setRevision((count) => count + 1)}><RefreshCw size={16}/></button></div>
-      {loading ? <p role="status" className="muted">{t('Loading skills…', 'Wczytywanie skilli…')}</p>
-        : !items ? <p role="alert">{t('Could not read the skills folder.', 'Nie udało się odczytać katalogu skilli.')}</p>
-        : items.length === 0 ? <p className="muted">{t('This folder has no installed skills.', 'W tym katalogu nie ma zainstalowanych skilli.')}</p>
-        : <ul className="skill-list">{items.map((name) => <li key={name}><Blocks size={17}/><span>{name}</span></li>)}</ul>}
-    </section>
-    <RepositorySkills t={t} send={send} importing={importing} install={install} installAll={installAll}/>
-    {batch && <p className="repository-skills" role="status">
-      {t(`Imported or updated: ${batch.imported}. Skipped: ${batch.skipped}. Failed: ${batch.failed.length}.`,
-        `Zaimportowano lub zaktualizowano: ${batch.imported}. Pominięto: ${batch.skipped}. Błędy: ${batch.failed.length}.`)}
-      {batch.failed.length > 0 && ' ' + batch.failed.join(', ')}
-    </p>}
-  </div>;
+      </form>
+      <RepositorySkills t={t} send={send} importing={importing} install={install} installAll={installAll}/>
+      {batch && <p role="status">
+        {t(`Imported or updated ${batch.imported} · Skipped ${batch.skipped} · Failed ${batch.failed.length}`,
+          `Zaimportowano lub zaktualizowano ${batch.imported} · Pominięto ${batch.skipped} · Błędy ${batch.failed.length}`)}
+        {batch.failed.length > 0 && ' · ' + batch.failed.join(', ')}
+      </p>}
+  </section>;
 }
 
 type Repository = { folder: string; items: string[] };
@@ -139,9 +174,9 @@ function RepositorySkills({ t, send, importing, install, installAll }: Pick<Prop
     }
   }
 
-  return <section className="panel skill-panel repository-skills" aria-busy={loading}>
+  return <section className="repository-skills" aria-busy={loading}>
     <div className="skill-heading">
-      <h2>{t('Repository skills', 'Skille z repozytorium')}</h2>
+      <h3>{t('Local repository', 'Lokalne repozytorium')}</h3>
       <div className="button-row">
         {!!repository?.items.length && <button className="btn primary" disabled={loading || importing} onClick={() => void installAll()}>
           <Download size={16}/>{t('Import all', 'Importuj wszystkie')}

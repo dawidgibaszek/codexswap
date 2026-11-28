@@ -18,6 +18,47 @@ function fixture(): Snapshot {
 }
 const shot = (page: Page, name: string) => page.screenshot({ path: screenshots + '/' + name + '.png', fullPage: true, animations: 'disabled' });
 
+test('usage refresh leaves navigation and the all-accounts skill inventory usable', async ({ page }) => {
+  const snapshot = fixture();
+  const now = Date.now();
+  snapshot.profiles = snapshot.profiles.map((profile, index) => ({
+    ...profile, updated: now,
+    windows: [{ key: 'primary', used: 20 + index * 30, minutes: 300, reset: now + (index + 1) * 3600000 }],
+  }));
+  await page.addInitScript((state) => {
+    window.manager = {
+      watch: () => () => {},
+      navigate: () => () => {},
+      run: async (action) => {
+        if (action === 'snapshot') return { value: { ...state, refreshingUsage: true } };
+        if (action === 'listAllSkills') return { value: [
+          { id: 'fixture-0', name: 'Studio Primary', items: ['review'] },
+          { id: 'fixture-1', name: 'Product Engineering', items: ['release'] },
+        ] };
+        if (action === 'listRepositorySkills') return { value: null };
+        if (action === 'sessions' || action === 'sessionsCached') return { value: { items: [], more: false } };
+        return { error: 'INVALID_INPUT' };
+      },
+    };
+  }, snapshot);
+  await page.goto('/');
+  const nav = page.getByRole('navigation');
+  await nav.getByRole('button', { name: 'Usage', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Refreshing…' })).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'Usage account' })).toHaveValue('all');
+  await expect(page.getByText('Studio Primary · 80% left')).toBeVisible();
+  await expect(page.getByRole('progressbar', { name: 'Product Engineering · 5 h' })).toHaveAttribute('aria-valuenow', '50');
+  await expect(page.getByRole('heading', { name: 'Upcoming resets' })).toBeVisible();
+  await nav.getByRole('button', { name: 'Skills', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Skills account' })).toHaveValue('all');
+  await expect(page.getByText('review', { exact: true })).toBeVisible();
+  await expect(page.getByText('release', { exact: true })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Search skills' }).fill('review');
+  await expect(page.getByText('release', { exact: true })).toHaveCount(0);
+  await nav.getByRole('button', { name: 'Sessions', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'New session' })).toBeEnabled();
+});
+
 test('sidebar checks for an update and installs the available version', async ({ page }) => {
   const [major, minor, patch] = packageInfo.version.split('.').map(Number);
   const updateVersion = [major, minor, patch + 1].join('.');
@@ -224,8 +265,8 @@ test('launch picker passes the selected account and saved session to the desktop
       navigate: () => () => {},
       run: async (action, data) => {
         if (action === 'snapshot') return { value: snapshot };
-        if (action === 'sessions' && data?.id === 'fixture-1') return { value: { items: [
-          { id: 'saved-work', cwd: 'C:/Projects/chosen-project', updatedAt: Date.now(), status: 'notLoaded', canResume: true, favorite: false },
+        if (action === 'sessions' && data?.id === 'all') return { value: { items: [
+          { id: 'saved-work', source: 'fixture-1', cwd: 'C:/Projects/chosen-project', updatedAt: Date.now(), status: 'notLoaded', canResume: true, favorite: false },
         ], more: false } };
         if (action === 'open') {
           if (!data?.thread) return { value: false };
@@ -241,6 +282,7 @@ test('launch picker passes the selected account and saved session to the desktop
   await page.getByRole('navigation').getByRole('button', { name: 'Usage', exact: true }).click();
   await page.locator('.usage-row').filter({ hasText: 'Product Engineering' }).getByRole('button', { name: 'Open new CLI session' }).click();
   const picker = page.getByRole('dialog', { name: 'Open a session' });
+  await expect(picker.getByRole('combobox', { name: 'Session profile' })).toHaveValue('all');
   await picker.getByRole('button', { name: 'Start a new CLI session' }).click();
   await expect(picker).toBeVisible();
   await expect(picker.getByText('chosen-project', { exact: true })).toBeVisible();

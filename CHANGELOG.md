@@ -1,5 +1,14 @@
 # Dziennik zmian
 
+## 0.1.25 · 28 listopada 2026
+
+- Odświeżanie limitów i sesji działa w tle. Wspólna historia pokazuje wyniki z kolejnych kont, gdy tylko są dostępne.
+- Wspólna historia jest domyślnym widokiem w zakładce Sesje i w oknie otwierania sesji.
+- Limity pokazują porównanie zużycia kont, kalendarz najbliższych resetów i konto z największym zapasem na nową sesję.
+- Zakładka Skille ma wspólną listę, wyszukiwarkę i osobny wybór miejsca instalacji.
+- Powiadomienia zawierają nazwę konta. W Automatyzacji można wysłać powiadomienie testowe Windows.
+- Historia lokalnych zmian ustawień i profili wygasa po 10 minutach. Pozostałe zdarzenia są przechowywane przez ustawione od 1 do 7 dni.
+
 ## 0.1.24 · 28 listopada 2026
 
 - Naprawiono otwieranie i wznawianie sesji **Codex CLI** oraz lokalnej historii CLI na Windows 11, uruchamiając konsolę bezpośrednio z flagą `CREATE_NEW_CONSOLE` i zachowując dokładne cytowanie argumentów oraz śledzenie PID procesu `codex.exe`.

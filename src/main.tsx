@@ -13,6 +13,7 @@ import { WindowBar } from './UsageWindowBar';
 import { Sessions } from './Sessions';
 import { ChatWorkspace } from './ChatWorkspace';
 import { Skills } from './Skills';
+import { UsageDashboard } from './UsageDashboard';
 import {
   blank, clientNames, colors, errors, eventNames, formatDate, matches, nextReset, relative,
   routes, type Chat, type Client, type ClientKey, type Event, type Fields, type Payload, type Profile, type Route,
@@ -146,13 +147,15 @@ function App() {
   const [sort, setSort] = useState('manual');
   const [table, setTable] = useState(false);
   const [query, setQuery] = useState('');
-  const [sessionProfile, setSessionProfile] = useState('');
-  const [launchHistory, setLaunchHistory] = useState('');
+  const [sessionProfile, setSessionProfile] = useState('all');
+  const [launchHistory, setLaunchHistory] = useState('all');
   const [sessionRevision, setSessionRevision] = useState(0);
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeChat, setActiveChat] = useState<string | null>(null);
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [testingNotification, setTestingNotification] = useState(false);
+  const [refreshMessage, setRefreshMessage] = useState('');
   const [activityQuery, setActivityQuery] = useState('');
   const [activityOrder, setActivityOrder] = useState('new');
   const [activityType, setActivityType] = useState('all');
@@ -246,6 +249,7 @@ function App() {
       const { error, value, blockingClients } = await bridge!.run(action, data);
       const tr: Text = (en, pl) => languageRef.current === 'pl' ? pl : en;
       if (error) {
+        if (action === 'sessionsCached') return false;
         const message = tr(...(errors[error] || ['The operation could not be completed.', 'Nie udało się ukończyć operacji.']));
         const processNames = { cli: 'Codex CLI', ide: 'VS Code', desktop: 'Codex Desktop' };
         const blockers = blockingClients?.map((key) => processNames[key]).join(', ');
@@ -258,7 +262,7 @@ function App() {
         const result = info.errors ? tr('Some usage data could not be refreshed.', 'Nie udało się odświeżyć części danych.')
           : info.updated ? tr('Usage updated.', 'Zaktualizowano limity.')
             : tr('No new usage data.', 'Brak nowych odczytów limitów.');
-        showToast(result, !!info.errors);
+        setRefreshMessage(result);
       }
       if (action === 'deleteSession' && value === true) showToast(tr('Local session deleted.', 'Usunięto lokalną sesję.'));
       if (action === 'copySession') showToast(tr('Session ID copied', 'Skopiowano identyfikator sesji'));
@@ -278,6 +282,7 @@ function App() {
       if ((action === 'importSkill' || action === 'importRepositorySkill') && typeof value === 'string') showToast(tr('Skill imported. Reopen the Codex session to use it.', 'Zaimportowano skill. Otwórz ponownie sesję Codexa, aby go użyć.'));
       return value;
     } catch {
+      if (action === 'sessionsCached') return false;
       showToast(t('Local service unavailable.', 'Usługa lokalna niedostępna.'), true);
       return false;
     }
@@ -295,7 +300,17 @@ function App() {
       setCheckingUpdate(false);
     }
   }
-  const showLaunch = (id: string) => { setToast(null); setLaunchHistory(id); setOverlay({ type: 'launch', id }); };
+  async function testNotification() {
+    setTestingNotification(true);
+    try {
+      const result = await send('testNotification');
+      if (result === true) showToast(t('Windows accepted the test notification.', 'Windows przyjął powiadomienie testowe.'));
+      if (result === false) showToast(t('Windows did not confirm the test notification.', 'Windows nie potwierdził wyświetlenia powiadomienia.'), true);
+    } finally {
+      setTestingNotification(false);
+    }
+  }
+  const showLaunch = (id: string) => { setToast(null); setLaunchHistory('all'); setOverlay({ type: 'launch', id }); };
   const showSharedSession = (thread: string, source: string, preferred = selected) => {
     const target = shareTargets.find((p) => p.id === preferred) ?? shareTargets[0];
     if (!target) return;
@@ -342,8 +357,12 @@ function App() {
     <ClientCard key={client.key} client={client} selected={current} t={t} inspect={() => setOverlay({ type: 'diagnose', key: client.key })}
       open={() => { if (client.key === 'cli' && current) showLaunch(current.id); else void send('open', { key: client.key }); }}/>)}</div>;
   const addButton = <button className="btn primary" onClick={add}><Plus size={16}/>{t('Add account', 'Dodaj konto')}</button>;
-  const refreshButton = <button className="btn" disabled={!!busy || !cli} onClick={() => void send('refresh')}>
-    <RefreshCw size={15} className={busy === 'refresh' ? 'spin' : ''}/>{t('Refresh', 'Odśwież')}</button>;
+  const refreshButton = <button className="btn" disabled={!!busy || !cli || snapshot.refreshingUsage} onClick={() => {
+    setRefreshMessage('');
+    void send('refresh');
+  }}>
+    <RefreshCw size={15} className={snapshot.refreshingUsage ? 'spin' : ''}/>
+    {snapshot.refreshingUsage ? t('Refreshing…', 'Odświeżanie…') : t('Refresh', 'Odśwież')}</button>;
   const noProfiles = <Empty icon={UsersRound} title={t('No accounts added yet', 'Nie dodano jeszcze kont')}
     body={t('Add a profile to connect a ChatGPT account and track Codex usage.', 'Dodaj profil, aby połączyć konto ChatGPT i śledzić limity Codexa.')}>{addButton}</Empty>;
   const shown = profiles.filter((p) => matches(p, search) && (filter === 'all' || p.state === filter || p.auth === filter));
@@ -459,6 +478,10 @@ function App() {
           <button className="btn" onClick={() => void send('cancelLogin')}>{t('Cancel', 'Anuluj')}</button>}</div>}
         {loading ? <div className="grid stat-grid" aria-label={t('Loading', 'Ładowanie')} aria-busy="true">{[0, 1, 2, 3].map((n) => <div className="panel skeleton" key={n}/>)}</div>
           : <>
+          {['Overview', 'Accounts', 'Usage'].includes(route) && refreshMessage && !snapshot.refreshingUsage &&
+            <p className="refresh-status muted" role="status">{refreshMessage}</p>}
+          {route === 'Usage' && <UsageDashboard profiles={profiles} t={t} language={language}
+            onLaunch={cli && !busy ? showLaunch : undefined}/>}
           {cli && route === 'Usage' && <div className="panel usage-panel">
             <Section title={t('Standard Codex CLI', 'Zwykły Codex CLI')}/>
             {standard ? <div className="usage-row">
@@ -539,7 +562,7 @@ function App() {
                 : <div className="quiet"><CircleAlert size={16}/>{t('Add a CLI profile and sign in to see account usage.', 'Dodaj profil CLI i zaloguj się, aby sprawdzić limity.')}</div>}
             </div>
           </>}
-          {route === 'Skills' && <Skills profiles={profiles} selected={selected} t={t} send={send}/>}
+          {route === 'Skills' && <Skills profiles={profiles} t={t} send={send}/>}
           <div hidden={route !== 'Sessions'}>
             <ChatWorkspace chats={chats} active={activeChat} select={(id) => {
               if (!id) setSessionRevision((revision) => revision + 1);
@@ -569,7 +592,10 @@ function App() {
               {switchRow('monitoring', t('Automatic refresh', 'Automatyczne odświeżanie'), t('Periodically check managed CLI profiles.', 'Okresowo sprawdzaj zarządzane profile CLI.'))}
               {selectRow('frequency', t('Refresh frequency', 'Częstotliwość odświeżania'), t('Requests slow down after errors.', 'Żądania zwalniają po błędach.'), [[60,'1 min'], [300,'5 min'], [900,'15 min'], [1800,'30 min'], [3600,'60 min']])}
             </div>
-            <div className="panel settings-panel"><Section title={t('Notifications', 'Powiadomienia')}/>
+            <div className="panel settings-panel"><Section title={t('Notifications', 'Powiadomienia')}
+              action={<button className="btn" disabled={testingNotification} onClick={() => void testNotification()}>
+                <Bell size={15}/>{testingNotification ? t('Testing…', 'Testowanie…') : t('Test notification', 'Testuj powiadomienie')}
+              </button>}/>
               {switchRow('noticeNear', t('Approaching a limit', 'Zbliżanie do limitu'), t('Show a notification at 80% usage.', 'Powiadom przy 80% użycia.'))}
               {switchRow('noticeReached', t('Limit reached', 'Osiągnięty limit'), t('Show a notification for confirmed exhaustion.', 'Powiadom po potwierdzonym wyczerpaniu limitu.'))}
               {switchRow('noticeReset', t('Capacity restored', 'Odnowiony limit'), t('Notify when usage returns below the warning level.', 'Powiadom po powrocie poniżej progu ostrzeżenia.'))}
@@ -612,7 +638,10 @@ function App() {
               {switchRow('startup', t('Start at login', 'Uruchom po zalogowaniu'), t('Launch the installed app when you sign in to Windows.', 'Uruchom zainstalowaną aplikację po zalogowaniu do Windows.'))}
             </div>
             <div className="panel settings-panel"><Section title={t('Privacy', 'Prywatność')}/>
-              {selectRow('retention', t('Activity retention', 'Retencja historii'), t('Remove older events from local history.', 'Usuwaj starsze zdarzenia z lokalnej historii.'), [[7,'7'], [30,'30'], [90,'90'], [365,'365']].map(([n]) => [Number(n), n + ' ' + t('days', 'dni')]))}</div>
+              {selectRow('retention', t('Keep event history for', 'Przechowuj historię zdarzeń przez'),
+                t('Older events are removed automatically. Local changes to settings and profiles expire after 10 minutes.',
+                  'Starsze zdarzenia są usuwane automatycznie. Lokalne zmiany ustawień i profili wygasają po 10 minutach.'),
+                Array.from({ length: 7 }, (_, index) => [index + 1, index === 0 ? t('1 day', '1 dzień') : (index + 1) + t(' days', ' dni')]))}</div>
             <div className="panel settings-panel"><Section title={t('About', 'O aplikacji')}/><div className="setting-row"><strong>Codex Manager</strong><span className="muted">v{version} · Windows</span></div></div>
           </>}
           </>}
@@ -715,7 +744,7 @@ function App() {
         </button>
       </div>
       <h3 className="picker-heading">{t('Resume a saved session', 'Wznów zapisaną sesję')}</h3>
-      <Sessions key={launchingProfile.id} profiles={profiles} profileId={launchHistory || launchingProfile.id} chooseProfile={setLaunchHistory} cli={cli}
+      <Sessions key={launchingProfile.id} profiles={profiles} profileId={profiles.some((p) => p.id === launchHistory) ? launchHistory : 'all'} chooseProfile={setLaunchHistory} cli={cli}
         busy={!!busy} send={send} t={t} language={language}
         onChat={availableSessionClients.chat && chatTargets.length ? (thread, source) => chooseChatAccount(launchingProfile.id, { source, thread }) : undefined}
         onResume={(thread, source) => {

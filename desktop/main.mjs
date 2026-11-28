@@ -25,11 +25,12 @@ const validErrors = new Set([
 ]);
 const notificationText = {
   en: { limitNear: 'A Codex profile is approaching its limit.', limitReached: 'A Codex profile has reached its limit.',
-    limitRenewed: 'A Codex profile has capacity again.', authRequired: 'A Codex profile requires sign-in.' },
+    limitRenewed: 'A Codex profile has capacity again.', authRequired: 'A Codex profile requires sign-in.', test: 'Windows notifications are working.' },
   pl: { limitNear: 'Profil Codexa zbliża się do limitu.', limitReached: 'Profil Codexa osiągnął limit.',
-    limitRenewed: 'Limit profilu Codexa został odnowiony.', authRequired: 'Profil Codexa wymaga logowania.' },
+    limitRenewed: 'Limit profilu Codexa został odnowiony.', authRequired: 'Profil Codexa wymaga logowania.', test: 'Powiadomienia Windows działają.' },
 };
 let window, manager, tray, profileRoot;
+const notifications = new Set();
 let quitting = false;
 let availableUpdate;
 app.setAppUserModelId('local.codexmanager.desktop');
@@ -156,12 +157,32 @@ const system = {
     });
     if (filePath) await writeFile(filePath, JSON.stringify(activity, null, 2), { flag: 'wx', mode: 0o600 });
   },
-  notify: (kind) => {
+  notify: (kind, account) => {
     const language = manager.store.readSetting('language');
-    if (!Notification.isSupported() || !notificationText[language]?.[kind]) return;
-    const notification = new Notification({ title: 'Codex Manager', body: notificationText[language][kind], icon });
-    notification.on('click', () => show('Usage'));
-    notification.show();
+    if (!Notification.isSupported() || !notificationText[language]?.[kind]) return false;
+    return new Promise((resolve) => {
+      const notification = new Notification({
+        title: account ? 'Codex Manager · ' + account : 'Codex Manager', body: notificationText[language][kind], icon,
+      });
+      notifications.add(notification);
+      const cleanup = () => notifications.delete(notification);
+      const timeout = setTimeout(() => { cleanup(); resolve(false); }, 5000);
+      const finish = (shown) => { clearTimeout(timeout); resolve(shown); };
+      notification.once('show', () => {
+        finish(true);
+        const expiry = setTimeout(cleanup, 300000);
+        expiry.unref();
+      });
+      notification.once('failed', () => { cleanup(); finish(false); });
+      notification.once('close', () => { cleanup(); finish(false); });
+      notification.once('click', () => {
+        cleanup();
+        finish(true);
+        show(kind === 'authRequired' ? 'Accounts' : kind === 'test' ? 'Automation' : 'Usage');
+      });
+      try { notification.show(); }
+      catch { cleanup(); finish(false); }
+    });
   },
   startup: (openAtLogin) => {
     if (!app.isPackaged) throw new Error('OPEN_FAILED');

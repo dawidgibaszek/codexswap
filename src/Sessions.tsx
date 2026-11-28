@@ -38,14 +38,31 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
   const sequence = useRef(0);
   const refreshOnReturn = useRef(false);
   const current = page.profile === profileId ? page : emptyPage;
+  const service = useRef(send);
+  service.current = send;
 
   async function load(more = false) {
     const requested = ++sequence.current;
     setPage({ ...current, profile: profileId, phase: 'loading' });
     const result = await send('sessions', { id: profileId, value: more }) as Pick<Page, 'items' | 'more' | 'unavailable'> | false;
     if (requested !== sequence.current) return;
-    setPage(result ? { ...result, profile: profileId, phase: 'ready' } : { ...current, profile: profileId, phase: 'error' });
+    setPage((previous) => result ? { ...result, profile: profileId, phase: 'ready' } : { ...previous, phase: 'error' });
   }
+
+  useEffect(() => {
+    if (current.phase !== 'loading') return;
+    const requested = sequence.current;
+    let active = true;
+    async function showCached() {
+      const cached = await service.current('sessionsCached', { id: profileId }) as Pick<Page, 'items' | 'more'> | false;
+      if (!active || requested !== sequence.current || !cached || !cached.items.length) return;
+      setPage((previous) => previous.phase === 'loading'
+        ? { ...previous, items: cached.items, more: cached.more } : previous);
+    }
+    void showCached();
+    const timer = setInterval(() => void showCached(), 750);
+    return () => { active = false; clearInterval(timer); };
+  }, [current.phase, profileId]);
 
   useEffect(() => {
     if (profileId && cli && !busy && current.phase !== 'loading' && (current.phase === 'idle' || refreshOnReturn.current)) {

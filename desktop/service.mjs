@@ -14,6 +14,7 @@ import { recentSessionUsage } from './session-usage.mjs';
 import { Chat } from './chat.mjs';
 
 const adapters = { cli, ide, desktop };
+const sessionWriters = new Set(['login', 'remove', 'deleteSession', 'shareSession', 'closeCodexClients']);
 const deviceVerificationUrl = 'https://auth.openai.com/codex/device';
 const refreshErrors = new Set(['PROFILE_CONFIG_UNSUPPORTED', 'UNEXPECTED_PROFILE_FILE', 'UNSAFE_PATH', 'ACCOUNT_MISMATCH',
   'LOGIN_UNCONFIRMED', 'USAGE_OWNER_MISMATCH', 'CODEX_REQUEST_FAILED', 'CODEX_TIMEOUT', 'CODEX_UNAVAILABLE',
@@ -21,6 +22,13 @@ const refreshErrors = new Set(['PROFILE_CONFIG_UNSUPPORTED', 'UNEXPECTED_PROFILE
 
 function refreshError(error) {
   return refreshErrors.has(error?.message) ? error.message : 'USAGE_UNAVAILABLE';
+}
+
+async function mapProfiles(profiles, read) {
+  let next = 0;
+  await Promise.all(profiles.slice(0, 4).map(async () => {
+    while (next < profiles.length) await read(profiles[next++]);
+  }));
 }
 
 async function readUsage(server, expected) {
@@ -40,6 +48,11 @@ export class Manager extends EventEmitter {
   standardUsage = null;
   sessionUsage = [];
   busy = null;
+  usageRefresh = null;
+  historyReads = new Map();
+  backgroundServers = new Set();
+  usageRefreshScope = null;
+  readRevision = 0;
   login = null;
   #loginUrl = null;
   timer = null;
@@ -73,7 +86,7 @@ export class Manager extends EventEmitter {
     }
     return { profiles, clients, settings: this.store.settings, selected: this.store.selected, cliProfile: this.store.cliProfile,
       standardUsage, sessionUsage: this.sessionUsage.filter((w) => w.reset > Date.now()),
-      lastScan: this.lastScan, lastSync: this.lastSync, busy: this.busy, login: this.login,
+      lastScan: this.lastScan, lastSync: this.lastSync, busy: this.busy, refreshingUsage: !!this.usageRefresh, login: this.login,
       activity: this.store.activity(), security: this.security ?? null };
   }
 
@@ -81,9 +94,16 @@ export class Manager extends EventEmitter {
 
   async exclusive(kind, callback) {
     if (this.busy) throw new Error('BUSY');
+    const writesSessions = sessionWriters.has(kind);
+    if (writesSessions) this.readRevision++;
     this.busy = kind;
     this.change();
-    try { return await callback(); }
+    try {
+      if (writesSessions && this.backgroundServers.size) {
+        await Promise.all([...this.backgroundServers].map((server) => server.close()));
+      }
+      return await callback();
+    }
     catch (error) { this.store.log('operationFailed'); throw error; }
     finally { this.busy = null; this.change(); }
   }
@@ -115,15 +135,23 @@ export class Manager extends EventEmitter {
   }
 
   async withServer(home, callback, options) {
+    const background = options?.current;
+    if (background && !background()) throw new Error('CODEX_UNAVAILABLE');
     const server = new AppServer(this.bin, home, options);
     this.servers.add(server);
+    if (background) this.backgroundServers.add(server);
     try { await server.init(); return await callback(server); }
-    finally { await server.close(); this.servers.delete(server); }
+    finally {
+      await server.close();
+      this.servers.delete(server);
+      this.backgroundServers.delete(server);
+    }
   }
 
-  async checkLogin(server, id, justSignedIn = false) {
-    const previous = this.store.profile(id);
+  async checkLogin(server, id, justSignedIn = false, current = () => true) {
     const response = await server.request('account/read', { refreshToken: false });
+    if (!current()) return 'unknown';
+    const previous = this.store.profile(id);
     const account = accountView(response);
     if (account.auth === 'signedIn') {
       const identity = accountKey(response);
@@ -146,7 +174,7 @@ export class Manager extends EventEmitter {
       account.auth = 'reauth';
       if (previous.auth === 'signedIn') {
         this.store.log('authRequired');
-        if (this.store.readSetting('noticeAuth')) this.system.notify('authRequired');
+        if (this.store.readSetting('noticeAuth')) this.deliverNotice('authRequired', id);
       }
     }
     this.store.applyAccount(id, account, Date.now(), workspaceId(response));
@@ -160,6 +188,7 @@ export class Manager extends EventEmitter {
       attempts.add(id);
       this.store.setting('loginAttempts', [...attempts]);
       this.store.invalidate(id);
+      this.sessions.delete(id);
       if (!await this.startLogin(server, id, 'profile', mode)) return;
       if (await this.checkLogin(server, id, true) !== 'signedIn') throw new Error('LOGIN_UNCONFIRMED');
       this.store.log('loginCompleted');
@@ -356,8 +385,8 @@ export class Manager extends EventEmitter {
         }
       }, { shared: true, useConfiguredStore: true });
       this.store.log('sharedLoginCompleted');
-      await this.refresh(id);
-      await this.refreshStandard().catch((error) => { this.standardUsage = { status: 'error', error: refreshError(error) }; });
+      this.standardUsage = null;
+      this.sessions.delete('desktop');
       if (afterVerified) {
         if (this.canceled) return false;
         try { await afterVerified(); }
@@ -400,61 +429,84 @@ export class Manager extends EventEmitter {
     return this.applySharedLogin(id, { allowBrowser, afterVerified: () => desktop.open(client.appId) });
   }
 
-  async refreshStandard() {
-    this.sessionUsage = [];
+  deliverNotice(kind, id) {
+    try { void Promise.resolve(this.system.notify?.(kind, this.store.profile(id).name)).catch(() => {}); }
+    catch { /* Native notifications are optional; the event is already recorded. */ }
+  }
+
+  async refreshStandard(current) {
     const home = await cli.sharedCliHome(this.root, false);
-    this.sessionUsage = await recentSessionUsage(home).catch(() => []);
-    await this.withServer(home, async (server) => {
+    const [usage] = await Promise.all([this.withServer(home, async (server) => {
       await cli.sharedStoreConfig(server, home, false);
       const account = await server.request('account/read', { refreshToken: false });
       const view = accountView(account);
-      if (view.auth !== 'signedIn') {
-        this.standardUsage = { status: 'signedOut' };
-        return;
-      }
+      if (view.auth !== 'signedIn') return { status: 'signedOut' };
       const identity = accountKey(account);
       const reading = await readUsage(server, identity);
-      this.standardUsage = { status: 'ready', ...view, identity, workspaceId: workspaceId(account), ...reading };
-    }, { shared: true, useConfiguredStore: true });
+      return { status: 'ready', ...view, identity, workspaceId: workspaceId(account), ...reading };
+    }, { shared: true, useConfiguredStore: true, current }), recentSessionUsage(home).then((windows) => {
+      if (current()) this.sessionUsage = windows;
+    }).catch(() => {})]);
+    if (current()) this.standardUsage = usage;
   }
 
-  async refresh(id, automatic = false) {
+  startRefresh(id, automatic = false, includeStandard = !id) {
+    if (sessionWriters.has(this.busy)) return { updated: 0, errors: 0 };
+    const scope = JSON.stringify([id ?? null, includeStandard]);
+    if (this.usageRefresh) {
+      if (this.usageRefreshScope === scope) return this.usageRefresh;
+      const resume = () => this.startRefresh(id, automatic, includeStandard);
+      return this.usageRefresh.then(resume, resume);
+    }
+    const revision = this.readRevision;
+    const reading = this.refresh(id, automatic, () => revision === this.readRevision, includeStandard)
+      .finally(() => { this.usageRefresh = null; this.change(); });
+    this.usageRefresh = reading;
+    this.usageRefreshScope = scope;
+    this.change();
+    return reading;
+  }
+
+  async refresh(id, automatic = false, current = () => true, includeStandard = !id) {
     const ids = id ? [this.store.profile(id).id] : this.store.profiles.map((profile) => profile.id);
     if (ids.length) void this.bin;
     this.monitoringStopped = false;
     let errors = 0;
     let updated = 0;
-    if (!id) {
-      try {
-        await this.refreshStandard();
-        if (this.standardUsage?.status === 'ready') updated++;
-      } catch (error) {
-        this.standardUsage = { status: 'error', error: refreshError(error) };
-        errors++;
-      }
-    }
-    for (const profile of ids) {
-      if (automatic && this.monitoringStopped) break;
+    const standard = includeStandard && this.refreshStandard(current).then(() => {
+      if (current() && this.standardUsage?.status === 'ready') updated++;
+    }, (error) => {
+      if (!current()) return;
+      this.standardUsage = { status: 'error', error: refreshError(error) };
+      errors++;
+    });
+    const active = () => current() && (!automatic || !this.monitoringStopped);
+    await mapProfiles(ids, async (profile) => {
+      if (!active()) return;
       const retry = this.retries.get(profile);
-      if (automatic && retry && Date.now() < retry.until) continue;
+      if (automatic && retry && Date.now() < retry.until) return;
       try {
         await this.rpc(profile, async (server) => {
-          if (await this.checkLogin(server, profile) !== 'signedIn') return;
+          if (!active() || await this.checkLogin(server, profile, false, active) !== 'signedIn') return;
           const reading = await readUsage(server, this.store.identity(profile));
+          if (!active()) return;
           const notice = this.store.usage(profile, reading.windows, reading.updated, reading.evidence);
           updated++;
           const setting = { limitNear: 'noticeNear', limitReached: 'noticeReached', limitRenewed: 'noticeReset' }[notice];
-          if (setting && this.store.readSetting(setting)) this.system.notify(notice);
-        }, true);
-        this.retries.set(profile, { until: Date.now() + 60000, failures: 0 });
+          if (setting && this.store.readSetting(setting)) this.deliverNotice(notice, profile);
+        }, true, { current: active });
+        if (active()) this.retries.set(profile, { until: Date.now() + 60000, failures: 0 });
       } catch (error) {
+        if (!active()) return;
         if (error.message === 'USAGE_OWNER_MISMATCH') this.store.clearUsage(profile);
         errors++;
         const failures = (retry?.failures ?? 0) + 1;
         this.retries.set(profile, { until: Date.now() + Math.min(3600000, 60000 * 2 ** Math.min(failures, 6)), failures });
         this.store.error(profile, refreshError(error));
       }
-    }
+      if (active()) this.change();
+    });
+    await standard;
     if (updated) {
       this.lastSync = Date.now();
       this.store.setting('lastSync', this.lastSync);
@@ -463,20 +515,37 @@ export class Manager extends EventEmitter {
     return { updated, errors };
   }
 
-  async snapshotSessions(id, more, verify = false) {
-    if (id === 'all') return this.snapshotSharedSessions(more);
+  readSessions(id, more) {
+    if (sessionWriters.has(this.busy)) return this.cachedSessions(id);
+    const revision = this.readRevision;
+    const key = JSON.stringify([id, more, revision]);
+    if (this.historyReads.has(key)) return this.historyReads.get(key);
+    const current = () => revision === this.readRevision;
+    const pending = this.snapshotSessions(id, more, false, current)
+      .catch((error) => {
+        if (!current()) return this.cachedSessions(id);
+        throw error;
+      })
+      .finally(() => this.historyReads.delete(key));
+    this.historyReads.set(key, pending);
+    return pending;
+  }
+
+  async snapshotSessions(id, more, verify = false, current = () => true) {
+    if (id === 'all') return this.snapshotSharedSessions(more, current);
     this.store.profile(id);
     if (more && !this.sessions.get(id)?.next) return this.sessionList(id);
     await this.rpc(id, async (server) => {
-      if (verify && await this.checkLogin(server, id) !== 'signedIn') throw new Error('LOGIN_REQUIRED');
-      await this.collectSessions(id, server, more);
-    }, true);
+      if (!current()) return;
+      if (verify && await this.checkLogin(server, id, false, current) !== 'signedIn') throw new Error('LOGIN_REQUIRED');
+      await this.collectSessions(id, server, more, undefined, current, verify);
+    }, true, { current });
     return this.sessionList(id);
   }
 
-  async collectSessions(id, server, more, owner) {
+  async collectSessions(id, server, more, owner, current = () => true, verified = false) {
     const previous = this.sessions.get(id);
-    const append = more && previous?.owner === owner && !!previous?.next;
+    const append = more && previous?.owner === owner && !!previous?.next && (!verified || previous.verified);
     const result = await server.request('thread/list', {
       limit: 25, sortKey: 'updated_at', sortDirection: 'desc', modelProviders: [], currentAccountOnly: true,
       sourceKinds: ['cli', 'vscode', 'exec', 'appServer'],
@@ -488,10 +557,10 @@ export class Manager extends EventEmitter {
     const items = [...new Map(combined.map((item) => [item.id, item])).values()];
     const next = typeof result?.nextCursor === 'string' && result.nextCursor.length <= 8192
       && (!append || previous.next !== result.nextCursor) ? result.nextCursor : null;
-    this.sessions.set(id, { items, next, owner });
+    if (current()) this.sessions.set(id, { items, next, owner, verified });
   }
 
-  async withDesktopHistory(target, callback) {
+  async withDesktopHistory(target, callback, current) {
     const home = await cli.sharedCliHome(this.root, false);
     if (path.relative(home, path.join(homedir(), '.codex')) !== '') throw new Error('DESKTOP_HOME_MISMATCH');
     return this.withServer(home, async (server) => {
@@ -500,34 +569,44 @@ export class Manager extends EventEmitter {
       const owner = target ?? this.store.profiles.find((profile) => profile.auth === 'signedIn' && this.store.identity(profile.id) === identity)?.id;
       if (!identity || !owner || this.store.identity(owner) !== identity) throw new Error('DESKTOP_ACCOUNT_MISMATCH');
       return callback(server, home, owner);
-    }, { shared: true, useConfiguredStore: true });
+    }, { shared: true, useConfiguredStore: true, current });
   }
 
-  async snapshotSharedSessions(more) {
+  async snapshotSharedSessions(more, current) {
     const profiles = this.store.profiles.filter((profile) => profile.auth === 'signedIn');
-    const pages = [];
     const unavailable = [];
-    for (const { id } of profiles) {
+    const desktopRead = this.clients.desktop?.detected && this.withDesktopHistory(undefined, (server, _home, owner) => {
+      const previous = this.sessions.get('desktop');
+      if (more && previous?.owner === owner && !previous.next) return;
+      return this.collectSessions('desktop', server, more, owner, current);
+    }, current).catch(() => { if (current()) this.sessions.delete('desktop'); });
+
+    await mapProfiles(profiles, async ({ id }) => {
+      if (!current()) return;
       try {
-        const page = await this.snapshotSessions(id, more && this.sessions.has(id), true);
-        pages.push([id, page]);
+        await this.snapshotSessions(id, more && this.sessions.get(id)?.verified === true, true, current);
       } catch (error) {
+        if (!current()) return;
         const code = error?.message;
+        // Keep old pages for transient errors, but discard data when account ownership cannot be confirmed.
+        if (['LOGIN_REQUIRED', 'LOGIN_UNCONFIRMED', 'ACCOUNT_MISMATCH'].includes(code)) this.sessions.delete(id);
         unavailable.push({ id, error: refreshErrors.has(code) || code === 'LOGIN_REQUIRED' ? code : 'CODEX_REQUEST_FAILED' });
       }
+    });
+    await desktopRead;
+    return this.cachedSessions('all', unavailable);
+  }
+
+  cachedSessions(id, unavailable = []) {
+    if (id !== 'all') {
+      this.store.profile(id);
+      return this.sessionList(id);
     }
-    if (this.clients.desktop?.detected) {
-      try {
-        await this.withDesktopHistory(undefined, (server, _home, owner) => {
-          const previous = this.sessions.get('desktop');
-          if (more && previous?.owner === owner && !previous.next) return;
-          return this.collectSessions('desktop', server, more, owner);
-        });
-        pages.push(['desktop', this.sessionList('desktop')]);
-      } catch {
-        this.sessions.delete('desktop');
-      }
-    }
+    const signedIn = this.store.profiles.filter((profile) => profile.auth === 'signedIn').map(({ id }) => id);
+    const sources = signedIn.filter((id) => this.sessions.get(id)?.verified);
+    const owner = this.sessions.get('desktop')?.owner;
+    if (this.clients.desktop?.detected && signedIn.includes(owner)) sources.push('desktop');
+    const pages = sources.map((source) => [source, this.sessionList(source)]);
     const groups = this.store.sessionGroups();
     const rows = pages.flatMap(([source, page]) => page.items.map((item) => ({ ...item, source })))
       .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -742,16 +821,17 @@ export class Manager extends EventEmitter {
     this.timer = setInterval(() => {
       const now = Date.now();
       const settings = this.store.settings;
-      if (this.busy || !settings.monitoring || now < this.nextCycle) return;
-      this.store.prune();
+      if (this.store.prune(now)) this.change();
+      if (this.busy || this.usageRefresh || !settings.monitoring || now < this.nextCycle) return;
       this.nextCycle = now + settings.frequency * 1000;
-      this.exclusive('refresh', () => this.refresh(null, true)).catch(() => {});
+      this.startRefresh(null, true).catch(() => {});
     }, 15000);
     this.timer.unref();
   }
 
   stop() {
     clearInterval(this.timer);
+    this.readRevision++;
     for (const chat of this.chats.values()) chat.close();
     for (const server of this.servers) server.close();
   }
@@ -792,6 +872,23 @@ export class Manager extends EventEmitter {
       if (id === undefined) return cli.sharedCliHome(this.root, create);
       return profileHome(this.root, this.store.profile(id).id);
     };
+    if (action === 'refresh') return this.startRefresh(id);
+    if (action === 'sessionsCached') return this.cachedSessions(id);
+    if (action === 'sessions') return this.readSessions(id, value === true);
+    if (action === 'testNotification') return this.system.notify('test');
+    if (action === 'listAllSkills') {
+      const folders = [{ id: undefined, name: null }, ...this.store.profiles];
+      const results = [];
+      await mapProfiles(folders, async ({ id, name }) => {
+        try {
+          const home = id === undefined ? await cli.sharedCliHome(this.root, false) : await profileHome(this.root, id);
+          results.push({ id, name, items: await listSkills(home) });
+        } catch (error) {
+          results.push({ id, name, items: error.code === 'ENOENT' ? [] : null });
+        }
+      });
+      return folders.map(({ id }) => results.find((folder) => folder.id === id));
+    }
     if (action === 'checkUpdate') return this.system.checkUpdate();
     if (action === 'listSkills') {
       try { return await listSkills(await skillsHome(false)); }
@@ -857,7 +954,6 @@ export class Manager extends EventEmitter {
         this.sessions.delete(id);
         this.retries.delete(id);
       },
-      refresh: () => this.refresh(id),
       open: () => this.openClient(key, id, thread),
       chatOpen: () => this.openChat(id, undefined, thread),
       openProfileIde: () => this.openProfileIde(id),
@@ -866,7 +962,6 @@ export class Manager extends EventEmitter {
         await adapters.cli.openLocalHistory(this.bin);
         return true;
       },
-      sessions: () => this.snapshotSessions(id, value === true),
       deleteSession: () => this.deleteSession(id, thread),
       shareSession: () => this.shareSession(id, target, thread, key),
       folder: async () => {
@@ -903,8 +998,12 @@ export class Manager extends EventEmitter {
       if (this.findChat(id)) throw new Error('CHAT_OPEN');
       return this.signIn(id, action === 'deviceLogin' ? 'device' : copyLink ? 'copy' : 'browser');
     }
-    if (action === 'sharedLogin') return this.applySharedLogin(id, { allowBrowser: value === true });
-    if (action === 'openProfileDesktop') return this.openProfileDesktop(id, value === true);
+    if (action === 'sharedLogin' || action === 'openProfileDesktop') {
+      const applied = action === 'sharedLogin' ? await this.applySharedLogin(id, { allowBrowser: value === true })
+        : await this.openProfileDesktop(id, value === true);
+      if (applied) void Promise.resolve(this.startRefresh(id, false, true)).catch(() => {});
+      return applied;
+    }
     if (!Object.hasOwn(actions, action)) throw new Error('INVALID_INPUT');
     return this.exclusive(action, actions[action]);
   }

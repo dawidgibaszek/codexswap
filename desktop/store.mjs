@@ -4,10 +4,12 @@ import { safeString, uuid } from './platform.mjs';
 import { usageState } from './protocol.mjs';
 
 export const defaults = {
-  theme: 'dark', language: 'en', monitoring: false, frequency: 300, retention: 30,
+  theme: 'dark', language: 'en', monitoring: false, frequency: 300, retention: 7,
   noticeNear: true, noticeReached: true, noticeReset: false, noticeAuth: true,
   tray: false, minimize: false, startup: false, mode: 'global',
 };
+const localChanges = ['profileSelected', 'profileAdded', 'profileRemoved', 'profileEdited', 'settingsChanged', 'cliAssigned'];
+const localChangeAge = 10 * 60 * 1000;
 export const palette = ['indigo', 'teal', 'sky', 'orange', 'pink', 'amber'];
 function decodeUsage(value) {
   const data = JSON.parse(value);
@@ -27,7 +29,7 @@ export function validSetting(key, value) {
     case 'language': return ['en', 'pl'].includes(value);
     case 'mode': return ['global', 'independent'].includes(value);
     case 'frequency': return Number.isInteger(value) && value >= 60 && value <= 3600;
-    case 'retention': return Number.isInteger(value) && value >= 1 && value <= 365;
+    case 'retention': return Number.isInteger(value) && value >= 1 && value <= 7;
     default: return typeof value === 'boolean';
   }
 }
@@ -47,6 +49,7 @@ export class Store {
       );
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS activity (id TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS activity_by_time ON activity(at);
       CREATE TABLE IF NOT EXISTS favorites (
         profile TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, thread TEXT NOT NULL, PRIMARY KEY (profile,thread)
       );
@@ -100,7 +103,9 @@ export class Store {
   }
   readSetting(key) {
     const value = this.db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
-    return value === undefined ? defaults[key] : JSON.parse(value);
+    const saved = value === undefined ? defaults[key] : JSON.parse(value);
+    if (key === 'retention') return Number.isInteger(saved) && saved >= 1 ? Math.min(saved, 7) : defaults.retention;
+    return saved;
   }
   get settings() {
     return Object.fromEntries(Object.keys(defaults).map((key) => [key, this.readSetting(key)]));
@@ -190,12 +195,13 @@ export class Store {
     const old = decodeUsage(previous.usage);
     const oldState = usageState(old.windows, previous.updated, previous.updated, old.evidence);
     const kind = state === 'reached' ? 'limitReached' : state === 'near' ? 'limitNear' :
-      state === 'available' && evidence.allowed === true && ['near', 'reached'].includes(oldState) ? 'limitRenewed' : null;
+      state === 'available' && ['near', 'reached'].includes(oldState) ? 'limitRenewed' : null;
     const signature = kind && JSON.stringify([kind, windows.map(({ reset }) => reset)]);
+    const notified = state === 'available' ? signature : signature ?? previous.notified;
     const notify = signature && signature !== previous.notified;
     this.transaction(() => {
       this.db.prepare('UPDATE profiles SET usage=?,updated=?,error=NULL,notified=? WHERE id=?')
-        .run(JSON.stringify({ windows, evidence }), now, signature ?? previous.notified, id);
+        .run(JSON.stringify({ windows, evidence }), now, notified, id);
       if (notify) this.log(kind);
     });
     return notify ? kind : null;
@@ -203,7 +209,10 @@ export class Store {
   log(kind) {
     this.db.prepare('INSERT INTO activity VALUES (?,?,?)').run(randomUUID(), kind, Date.now());
   }
-  prune() { this.db.prepare('DELETE FROM activity WHERE at<?').run(Date.now() - this.readSetting('retention') * 86400000); }
+  prune(now = Date.now()) {
+    return this.db.prepare(`DELETE FROM activity WHERE at<? OR (at<? AND kind IN (${localChanges.map(() => '?').join(',')}))`)
+      .run(now - this.readSetting('retention') * 86400000, now - localChangeAge, ...localChanges).changes;
+  }
   activity() { return this.db.prepare('SELECT * FROM activity ORDER BY at DESC LIMIT 5000').all(); }
   clear() { this.db.exec('DELETE FROM activity'); }
   lease(id, pid) { this.db.prepare('INSERT OR REPLACE INTO leases VALUES (?,?)').run(id, pid); }

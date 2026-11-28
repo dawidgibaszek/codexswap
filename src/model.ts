@@ -29,7 +29,7 @@ export type Chat = {
 };
 export type Event = { id: string; kind: string; at: number };
 export const settingsDefaults = {
-  theme: 'dark', language: 'en', monitoring: false, frequency: 300, retention: 30,
+  theme: 'dark', language: 'en', monitoring: false, frequency: 300, retention: 7,
   noticeNear: true, noticeReached: true, noticeReset: false, noticeAuth: true,
   tray: false, minimize: false, startup: false, mode: 'global',
 } as const;
@@ -41,7 +41,7 @@ export type Snapshot = {
   profiles: Profile[]; clients: Client[]; settings: Settings; activity: Event[];
   selected: string | null; cliProfile: string | null; lastScan: number | null; lastSync: number | null;
   login: { profile: string; stage: string; target: 'profile' | 'shared'; device?: { code: string; url: string } } | null;
-  busy: string | null;
+  busy: string | null; refreshingUsage?: boolean;
   security: { at: number; profilePaths: boolean; renderer: boolean; credentialSystem: boolean; localOrigin: boolean; permissions: boolean | null } | null;
 };
 export type Fields = { name: string; color: string; avatar: string; workspaceId?: string };

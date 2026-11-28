@@ -230,20 +230,38 @@ dialog::backdrop{background:#04040bc0}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 
 /* Skills use the same fields, surfaces and buttons as the rest of the workspace. */
-.skill-location{max-width:340px;margin-bottom:18px}
-.skill-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.skill-grid,.usage-dashboard-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px;align-items:start}
 .skill-panel{padding:18px;display:grid;gap:12px}
 .skill-panel h2{font-size:17px;font-weight:615;letter-spacing:-.025em}
 .skill-panel .form-field{margin:0}
-.skill-panel>.btn{justify-self:start}
-.skill-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.skill-heading,.skill-filters{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.skill-filters{flex-wrap:wrap}
+.skill-filters .field-search{flex:1;min-width:150px}
+.skill-link-form,.repository-skills{display:grid;gap:10px;border-top:1px solid var(--border);padding-top:14px}
+.skill-link-form .btn{justify-self:start}
 .skill-list{list-style:none;padding:0;margin:0}
 .skill-list li{display:flex;align-items:center;gap:10px;padding:11px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
-.skill-list svg{color:var(--accent)}
-@media(max-width:880px){.skill-grid{grid-template-columns:1fr}}
-.repository-skills{grid-column:1/-1}
+.skill-list svg{color:var(--accent);flex:none}
+.skill-list small{display:block;color:var(--muted);font-size:11px}
+.repository-skills h3{font-size:14px}
 .repository-skills .skill-heading{flex-wrap:wrap}
 .repository-skills .skill-list li>span{flex:1;min-width:0}
+.usage-dashboard{margin-bottom:16px}
+.usage-highlight,.analytics-panel{padding:16px}
+.usage-highlight{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
+.usage-highlight strong{display:block;margin:3px 0;font-size:17px}
+.usage-highlight small,.reset-list small,.chart-reading small{color:var(--muted)}
+.analytics-panel h2{display:flex;align-items:center;gap:8px;font-size:16px;margin-bottom:12px}
+.analytics-panel h2 svg{color:var(--accent)}
+.usage-axis{display:flex;justify-content:space-between;color:var(--subtle);font-size:11px;margin-bottom:8px}
+.chart-reading+.chart-reading{margin-top:11px}
+.chart-reading .track{height:8px}
+.reset-list{list-style:none;margin:0;padding:0}
+.reset-list li{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid var(--border)}
+.reset-list li>div:last-child{text-align:right}
+.reset-list small{display:block;font-size:11px}
+.refresh-status{margin-bottom:12px}
+@media(max-width:880px){.skill-grid,.usage-dashboard-grid{grid-template-columns:1fr}}
 .repository-path{overflow-wrap:anywhere}
 
 .usage-profile{min-width:0;overflow-wrap:anywhere}

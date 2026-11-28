@@ -60,10 +60,68 @@ test('usage reports fresh values, deduplicates reached events and recognizes ren
   assert.equal(db.usage(id, [window], now), 'limitReached');
   assert.equal(db.usage(id, [window], now + 1000), null);
   assert.equal(usageState([window], now, now + 1000001), 'stale');
-  assert.equal(db.usage(id, [{ ...window, used: 0 }], now + 2000, { allowed: true }), 'limitRenewed');
+  assert.equal(db.usage(id, [{ ...window, used: 0 }], now + 2000), 'limitRenewed');
   assert.equal(usageState([window], now, now, { allowed: true }), 'reached');
   assert.equal(db.activity().filter((e) => e.kind === 'limitReached').length, 1);
   db.db.close();
+});
+
+test('retention caps legacy settings and expires local edits separately from events', () => {
+  const store = new Store(':memory:');
+  try {
+    store.setting('retention', 365);
+    assert.equal(store.settings.retention, 7);
+    assert.equal(validSetting('retention', 8), false);
+    const now = Date.now();
+    const insert = store.db.prepare('INSERT INTO activity VALUES (?,?,?)');
+    insert.run('new-edit', 'settingsChanged', now - 599000);
+    insert.run('old-edit', 'profileEdited', now - 601000);
+    insert.run('new-event', 'limitNear', now - 86400000);
+    insert.run('old-event', 'limitReached', now - 8 * 86400000);
+    assert.equal(store.prune(now), 2);
+    assert.deepEqual(store.activity().map((item) => item.id), ['new-edit', 'new-event']);
+  } finally {
+    store.db.close();
+  }
+});
+
+test('usage refresh and shared history leave settings available while a profile is slow', async (t) => {
+  const store = new Store(':memory:');
+  t.after(() => store.db.close());
+  const manager = new Manager(store, await temp(t), {});
+  manager.clients.cli = { supported: true, bin: 'fixture' };
+  const slowId = store.add(profile);
+  const fastId = store.add({ ...profile, name: 'Other' });
+  const account = { account: { type: 'chatgpt', email: 'synthetic@example.com', planType: 'plus' },
+    workspaceRouting: { chatgptAccountId: 'fixture-workspace' } };
+  for (const id of [slowId, fastId]) store.applyAccount(id, accountView(account), Date.now(), 'fixture-workspace');
+  const slow = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const thread = 'ded0ad52-8dae-450a-9df4-6294ddca3f6c';
+  manager.rpc = async (id, callback) => callback({ request: async (method) => {
+    if (method === 'account/read') {
+      if (id === slowId) {
+        started.resolve();
+        await slow.promise;
+      }
+      return account;
+    }
+    if (method === 'thread/list') return { data: id === fastId ? [{ id: thread, cwd: 'C:/Fixture', updatedAt: 100 }] : [] };
+    return { rateLimits: { primary: { usedPercent: 50 } } };
+  } });
+  const usage = manager.run('refresh', { id: slowId });
+  const history = manager.run('sessions', { id: 'all' });
+  try {
+    await started.promise;
+    assert.equal(manager.view().refreshingUsage, true);
+    await manager.run('settings', { key: 'theme', value: 'light' });
+    assert.equal(store.settings.theme, 'light');
+    assert.deepEqual((await manager.run('sessionsCached', { id: 'all' })).items.map(({ id }) => id), [thread]);
+  } finally {
+    slow.resolve();
+    await Promise.all([usage, history]);
+  }
+  assert.equal(manager.view().refreshingUsage, false);
 });
 
 test('strict profile isolation blocks redirects and unexpected authentication files', async (t) => {
