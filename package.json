@@ -1,6 +1,6 @@
 {
   "name": "codex-manager",
-  "version": "0.1.26",
+  "version": "0.1.27",
   "description": "Local desktop manager for Codex profiles and integrations",
   "author": "Codex Manager contributors",
   "private": true,

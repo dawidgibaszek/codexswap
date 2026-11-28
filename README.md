@@ -2,7 +2,7 @@
   <img src="resources/icon.png" width="88" alt="CodexSwap icon">
   <h1>CodexSwap</h1>
   <p>A Windows desktop app for switching between Codex profiles, checking usage, and picking up local sessions.</p>
-  <p><strong><a href="https://github.com/dawidgibaszek/codexswap/releases/download/v0.1.26/CodexSwap-Setup-0.1.26-win-x64.exe">Download for Windows x64</a></strong> · <a href="INSTALLATION.md">Instalacja po polsku</a> · <a href="USER_GUIDE.md">Podręcznik</a></p>
+  <p><strong><a href="https://github.com/dawidgibaszek/codexswap/releases/download/v0.1.27/CodexSwap-Setup-0.1.27-win-x64.exe">Download for Windows x64</a></strong> · <a href="INSTALLATION.md">Instalacja po polsku</a> · <a href="USER_GUIDE.md">Podręcznik</a></p>
 </div>
 
 ![CodexSwap overview with fictional profiles and usage meters](artifacts/screenshots/public/overview.png)

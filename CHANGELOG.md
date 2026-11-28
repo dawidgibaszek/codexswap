@@ -1,5 +1,10 @@
 # Dziennik zmian
 
+## 0.1.27 · 28 listopada 2026
+
+- CodexSwap przekazuje interpretację ustawień `config.toml` zainstalowanemu Codexowi. Nowe sekcje zapisywane przez Codexa, w tym `[notice]`, mogą być wczytywane bez aktualizacji listy kluczy w CodexSwap.
+- Komunikaty rozróżniają błędy składni TOML, ustawienia odrzucone przez Codexa i konflikty z izolacją kont.
+
 ## 0.1.26 · 28 listopada 2026
 
 - Naprawiono błąd konfiguracji profilu, gdy Codex zapisze tryb zatwierdzania pojedynczego narzędzia połączonej aplikacji, np. GitHuba.

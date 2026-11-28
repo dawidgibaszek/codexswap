@@ -16,7 +16,8 @@ import { Chat } from './chat.mjs';
 const adapters = { cli, ide, desktop };
 const sessionWriters = new Set(['login', 'remove', 'deleteSession', 'shareSession', 'closeCodexClients']);
 const deviceVerificationUrl = 'https://auth.openai.com/codex/device';
-const refreshErrors = new Set(['PROFILE_CONFIG_UNSUPPORTED', 'UNEXPECTED_PROFILE_FILE', 'UNSAFE_PATH', 'ACCOUNT_MISMATCH',
+const refreshErrors = new Set(['PROFILE_CONFIG_UNSUPPORTED', 'PROFILE_CONFIG_SYNTAX', 'PROFILE_CONFIG_ISOLATION', 'PROFILE_CONFIG_TOO_LARGE',
+  'UNEXPECTED_PROFILE_FILE', 'UNSAFE_PATH', 'ACCOUNT_MISMATCH',
   'LOGIN_UNCONFIRMED', 'USAGE_OWNER_MISMATCH', 'CODEX_REQUEST_FAILED', 'CODEX_TIMEOUT', 'CODEX_UNAVAILABLE',
   'CLI_UNSUPPORTED', 'SHARED_CONFIG_UNSUPPORTED']);
 
@@ -868,9 +869,9 @@ export class Manager extends EventEmitter {
       this.change();
       return;
     }
-    const skillsHome = async (create) => {
-      if (id === undefined) return cli.sharedCliHome(this.root, create);
-      return profileHome(this.root, this.store.profile(id).id);
+    const skillsHome = async (create, profileId = id) => {
+      if (profileId === undefined) return cli.sharedCliHome(this.root, create);
+      return profileHome(this.root, this.store.profile(profileId).id, { checkConfig: false });
     };
     if (action === 'refresh') return this.startRefresh(id);
     if (action === 'sessionsCached') return this.cachedSessions(id);
@@ -881,7 +882,7 @@ export class Manager extends EventEmitter {
       const results = [];
       await mapProfiles(folders, async ({ id, name }) => {
         try {
-          const home = id === undefined ? await cli.sharedCliHome(this.root, false) : await profileHome(this.root, id);
+          const home = id === undefined ? await cli.sharedCliHome(this.root, false) : await skillsHome(false, id);
           results.push({ id, name, items: await listSkills(home) });
         } catch (error) {
           results.push({ id, name, items: error.code === 'ENOENT' ? [] : null });

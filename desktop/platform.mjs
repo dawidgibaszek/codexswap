@@ -15,16 +15,6 @@ export const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const identifier = /^(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|thr_[a-z0-9]{10,80})$/i;
 export const safeString = (value, max = 200) =>
   typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value);
-const isTable = (value) => value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date);
-
-function isAppToolApprovalConfig(apps) {
-  return isTable(apps) && Object.entries(apps).every(([id, app]) =>
-    id && id !== '_default' && safeString(id) && isTable(app) && Object.keys(app).length === 1
-    && isTable(app.tools) && Object.entries(app.tools).every(([name, tool]) =>
-      name && safeString(name) && isTable(tool) && Object.keys(tool).length === 1
-      && ['auto', 'prompt', 'writes', 'approve'].includes(tool.approval_mode)));
-}
-
 export async function plainPath(file, directory = false) {
   if (!path.isAbsolute(file) || file.startsWith('\\\\')) throw new Error('UNSAFE_PATH');
   const stat = await lstat(file);
@@ -33,7 +23,7 @@ export async function plainPath(file, directory = false) {
   return file;
 }
 
-export async function profileHome(root, id) {
+export async function profileHome(root, id, { checkConfig = true } = {}) {
   if (!uuid.test(id)) throw new Error('INVALID_INPUT');
   await plainPath(root, true);
   const dir = path.join(root, id);
@@ -47,45 +37,46 @@ export async function profileHome(root, id) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  try {
-    await checkProfileConfig(path.join(dir, 'config.toml'));
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+  if (checkConfig) {
+    try {
+      await checkProfileConfig(dir);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
   }
   return dir;
 }
 
-async function checkProfileConfig(file) {
+async function checkProfileConfig(home) {
+  const file = path.join(home, 'config.toml');
   await plainPath(file);
   const handle = await open(file, 'r');
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.nlink !== 1) throw new Error('UNSAFE_PATH');
-    if (info.size > 65536) throw new Error('PROFILE_CONFIG_UNSUPPORTED');
-    const source = await handle.readFile('utf8');
+    if (info.size > 2 * 1024 * 1024) throw new Error('PROFILE_CONFIG_TOO_LARGE');
+    const source = await handle.readFile();
     let settings;
-    try { settings = parse(source); }
-    catch { throw new Error('PROFILE_CONFIG_UNSUPPORTED'); }
-    for (const [section, table] of Object.entries(settings)) {
-      if (section === 'cli_auth_credentials_store' && table === 'keyring') continue;
-      if (section === 'model' && safeString(table, 120) && table.length > 0) continue;
-      if (section === 'model_reasoning_effort' &&
-          ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(table)) continue;
-      if (section === 'model_reasoning_summary' && ['auto', 'concise', 'detailed', 'none'].includes(table)) continue;
-      if (section === 'model_verbosity' && ['low', 'medium', 'high'].includes(table)) continue;
-      if (section === 'apps' && isAppToolApprovalConfig(table)) continue;
-      if (section === 'projects' && isTable(table) && Object.entries(table).every(([directory, project]) =>
-        safeString(directory, 32767) && path.isAbsolute(directory) && isTable(project)
-        && Object.keys(project).length === 1 && ['trusted', 'untrusted'].includes(project.trust_level))) continue;
-      if (!['tui', 'windows'].includes(section) || !isTable(table)) {
-        throw new Error('PROFILE_CONFIG_UNSUPPORTED');
-      }
-      for (const [key, value] of Object.entries(table)) {
-        if (section === 'tui' && key === 'screen_reader_detection_done' && typeof value === 'boolean') continue;
-        if (section === 'tui' && key === 'model_availability_nux' && isTable(value)
-            && Object.values(value).every((count) => Number.isInteger(count) && count >= 0 && count <= 0xffffffff)) continue;
-        if (section === 'windows' && key === 'sandbox' && ['elevated', 'unelevated'].includes(value)) continue;
-        throw new Error('PROFILE_CONFIG_UNSUPPORTED');
+    try {
+      settings = parse(new TextDecoder('utf-8', { fatal: true }).decode(source), { integersAsBigInt: 'asNeeded' });
+    } catch {
+      throw new Error('PROFILE_CONFIG_SYNTAX');
+    }
+    // Codex validates its own settings. Only check options that can redirect account
+    // requests, change the credential store, or move state files outside this home.
+    const sameLocation = (value, expected) => safeString(value, 32767) && exactPath(path.resolve(home, value), expected);
+    const selected = typeof settings.profile === 'string' && settings.profiles?.[settings.profile];
+    for (const layer of [settings, selected].filter(Boolean)) {
+      const { cli_auth_credentials_store: store, chatgpt_base_url: chatgpt, openai_base_url: openai,
+        model_provider: provider, model_providers: providers, sqlite_home: db, log_dir: log,
+        experimental_realtime_ws_base_url: realtime } = layer;
+      if ((store !== undefined && store !== 'keyring') ||
+          (chatgpt !== undefined && !['https://chatgpt.com/backend-api', 'https://chatgpt.com/backend-api/'].includes(chatgpt)) ||
+          (openai !== undefined && !['https://api.openai.com/v1', 'https://api.openai.com/v1/'].includes(openai)) ||
+          (provider !== undefined && provider !== 'openai') || (providers && Object.hasOwn(providers, 'openai')) ||
+          (db !== undefined && !sameLocation(db, home)) ||
+          (log !== undefined && !sameLocation(log, path.join(home, 'log'))) || realtime !== undefined) {
+        throw new Error('PROFILE_CONFIG_ISOLATION');
       }
     }
   } finally { await handle.close(); }

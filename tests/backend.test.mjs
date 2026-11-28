@@ -137,7 +137,7 @@ test('strict profile isolation blocks redirects and unexpected authentication fi
   await assert.rejects(profileHome(root, other), /UNSAFE_PATH/);
 });
 
-test('Windows CLI preferences allow refresh and extra profile settings produce a specific error', async (t) => {
+test('managed config supports new Codex preferences and preserves account isolation', async (t) => {
   const root = await temp(t);
   const store = new Store(':memory:');
   t.after(() => store.db.close());
@@ -164,24 +164,27 @@ test('Windows CLI preferences allow refresh and extra profile settings produce a
   const project = '[projects.' + JSON.stringify(path.join(root, 'example project')) + ']\n';
   const modelNotice = '[tui.model_availability_nux]\n"fixture-model" = ';
   const appTool = '[apps.connector_0123456789abcdef0123456789abcdef.tools."github.create_pull_request"]\n';
-  for (const config of ['[windows]\nsandbox="custom"', '[tui]\nscreen_reader_detection_done="true"',
-    modelNotice + '"wrong"', modelNotice + '-1', modelNotice + '1.5', modelNotice + '4294967296',
-    project + 'trust_level="custom"', project + 'trust_level="trusted"\nextra=true',
-    '[projects.relative]\ntrust_level="trusted"',
-    '[windows]\nsandbox="elevated"\n[tui.extra]\nx=1', 'chatgpt_base_url="https://example.invalid"', '[tui',
-    appTool + 'approval_mode="invalid"', appTool + 'approval_mode="approve"\nenabled=true',
-    '[apps._default]\ndefault_tools_approval_mode="approve"']) {
+  for (const config of ['cli_auth_credentials_store="file"', 'chatgpt_base_url="https://example.invalid"',
+    'openai_base_url="https://example.invalid/v1"', 'model_provider="custom"', '[model_providers.openai]\nname="custom"',
+    'sqlite_home=".."', 'log_dir="../logs"', 'profile="one"\n[profiles.one]\nchatgpt_base_url="https://example.invalid"']) {
     await writeFile(file, config);
     assert.deepEqual(await manager.refresh(id), { updated: 0, errors: 1 });
-    assert.equal(store.profile(id).error, 'PROFILE_CONFIG_UNSUPPORTED');
+    assert.equal(store.profile(id).error, 'PROFILE_CONFIG_ISOLATION');
     assert.equal(store.profiles[0].state, 'stale');
   }
+  await writeFile(file, '[tui');
+  assert.deepEqual(await manager.refresh(id), { updated: 0, errors: 1 });
+  assert.equal(store.profile(id).error, 'PROFILE_CONFIG_SYNTAX');
+  assert.deepEqual(await manager.run('listSkills', { id }), []);
   assert.equal(calls, 3);
-  await writeFile(file, '# Written by Codex\nwindows.sandbox = "elevated"\ncli_auth_credentials_store = "keyring"\n'
+  const config = '\ufeff# Written by Codex\nwindows.sandbox = "elevated"\ncli_auth_credentials_store = "keyring"\n'
     + project + 'trust_level="trusted"\n[projects.' + JSON.stringify(path.join(root, 'other project')) + ']\ntrust_level="untrusted"\n'
-    + modelNotice + '3\n' + appTool + 'approval_mode="approve"\n');
+    + modelNotice + '3\n' + appTool + 'approval_mode="approve"\nenabled=true\n'
+    + '[notice]\nhide_full_access_warning=true\n[future_config]\nextra=9223372036854775807\n';
+  await writeFile(file, config);
   assert.deepEqual(await manager.refresh(id), { updated: 1, errors: 0 });
   assert.equal(store.profile(id).error, null);
+  assert.equal(await readFile(file, 'utf8'), config);
 });
 
 test('window percentages and account or model restrictions remain distinct', () => {
@@ -320,6 +323,7 @@ test('mock app-server handles handshake, sanitized failures and timeouts', async
     readline.createInterface({input:process.stdin}).on('line', (line) => {
       const req = JSON.parse(line);
       if (req.method === 'initialize') console.log(JSON.stringify({id:req.id,result:{}}));
+      if (req.method === 'config/read') console.log(JSON.stringify({id:req.id,result:{config:{cli_auth_credentials_store:'keyring'}}}));
       if (req.method === 'account/read') console.log(JSON.stringify({id:req.id,result:{account:null}}));
       if (req.method === 'failure') console.log(JSON.stringify({id:req.id,error:{message:'synthetic secret'}}));
     });
@@ -344,6 +348,7 @@ test('chat streams through stdio and scopes interrupt and approvals to the corre
     require('node:readline').createInterface({input:process.stdin}).on('line', (line) => {
       const request = JSON.parse(line);
       if (request.method === 'initialize') reply(request.id, {});
+      if (request.method === 'config/read') reply(request.id, { config: { cli_auth_credentials_store: 'keyring' } });
       if (request.method === 'thread/start') reply(request.id, { thread: { id: threadId }, model: 'fixture' });
       if (request.method === 'model/list') {
         reply(request.id, request.params.cursor ? { data: [
@@ -1018,4 +1023,23 @@ test('installed Codex persists the keyring setting in an isolated standard-home 
     assert.equal(status.status, 'ok');
     assert.equal((await sharedStoreConfig(server, home)).keyring, true);
   } finally { server.close(); }
+});
+
+test('installed Codex accepts new preferences and reports when it falls back to defaults', async (t) => {
+  const installed = await detectCli();
+  if (!installed.supported) return t.skip('Requires supported Codex CLI on Windows.');
+  const home = await temp(t);
+  const file = path.join(home, 'config.toml');
+  for (const [config, valid] of [
+    ['\ufeff[notice]\nhide_full_access_warning=true\n[fixture_future]\nunknown=true\n', true],
+    ['[windows]\nsandbox="fixture_invalid_value"\n', false],
+  ]) {
+    await writeFile(file, config);
+    const server = new AppServer(installed.bin, home);
+    try {
+      if (valid) await server.init();
+      else await assert.rejects(server.init(), { message: 'PROFILE_CONFIG_UNSUPPORTED' });
+    } finally { await server.close(); }
+    assert.equal(await readFile(file, 'utf8'), config);
+  }
 });

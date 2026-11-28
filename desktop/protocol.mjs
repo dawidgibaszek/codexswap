@@ -11,11 +11,14 @@ export class AppServer extends EventEmitter {
   #sequence = 0;
   #closed = false;
   #exited;
+  #invalidConfig = false;
+  #forceKeyring;
 
   get pid() { return this.#child.pid; }
 
   constructor(bin, home, { shared = false, useConfiguredStore = false, requiredWorkspace } = {}) {
     super();
+    this.#forceKeyring = !useConfiguredStore;
     const routing = shared ? ['-c', 'chatgpt_base_url="https://chatgpt.com/backend-api/"', '-c', 'model_provider="openai"'] : [];
     if (requiredWorkspace && !uuid.test(requiredWorkspace)) throw new Error('INVALID_INPUT');
     const options = [...(useConfiguredStore ? privacyOptions : codexOptions),
@@ -48,6 +51,8 @@ export class AppServer extends EventEmitter {
       if (typeof message.method === 'string') {
         if (typeof message.id === 'string' || Number.isSafeInteger(message.id)) {
           this.emit('serverRequest', message);
+        } else if (message.method === 'configWarning') {
+          if (message.params?.summary === 'Invalid configuration; using defaults.') this.#invalidConfig = true;
         } else this.emit('notification', message.method, message.params);
         continue;
       }
@@ -88,6 +93,14 @@ export class AppServer extends EventEmitter {
       capabilities: { experimentalApi: true } });
     if (this.#closed) throw new Error('CODEX_UNAVAILABLE');
     this.#child.stdin.write('{"method":"initialized"}\n');
+    // Codex can initialize with defaults after a configuration error. Check the
+    // actual configuration before issuing any request that uses credentials.
+    const { config } = await this.request('config/read', { includeLayers: false }).catch((error) => {
+      if (this.#invalidConfig) throw new Error('PROFILE_CONFIG_UNSUPPORTED');
+      throw error;
+    });
+    if (this.#invalidConfig || !config) throw new Error('PROFILE_CONFIG_UNSUPPORTED');
+    if (this.#forceKeyring && config.cli_auth_credentials_store !== 'keyring') throw new Error('PROFILE_CONFIG_ISOLATION');
   }
 
   close() {
