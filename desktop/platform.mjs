@@ -217,6 +217,25 @@ export async function checkDirectoryAcl(directory) {
   } catch { return null; }
 }
 
+export function windowsArgument(value) {
+  if (typeof value !== 'string' || value.includes('\0')) throw new Error('INVALID_INPUT');
+  if (!value.length) return '""';
+  if (!/[\s"]/.test(value)) return value;
+  let quoted = '"';
+  let slashes = 0;
+  for (const char of value) {
+    if (char === '\\') slashes++;
+    else if (char === '"') {
+      quoted += '\\'.repeat(slashes * 2 + 1) + '"';
+      slashes = 0;
+    } else {
+      quoted += '\\'.repeat(slashes) + char;
+      slashes = 0;
+    }
+  }
+  return quoted + '\\'.repeat(slashes * 2) + '"';
+}
+
 export async function launch(exe, args = [], options = {}) {
   const child = spawn(exe, args, { ...options, shell: false, detached: true, stdio: 'ignore' });
   await new Promise((resolve, reject) => {
@@ -225,6 +244,87 @@ export async function launch(exe, args = [], options = {}) {
   });
   child.unref();
   return child.pid;
+}
+
+export async function launchConsole(exe, args = [], options = {}) {
+  if (!windows) throw new Error('TERMINAL_UNAVAILABLE');
+  const cwd = options.cwd ?? process.cwd();
+  if (typeof exe !== 'string' || !path.isAbsolute(exe) || exe.includes('\0') ||
+      typeof cwd !== 'string' || !path.isAbsolute(cwd) || cwd.includes('\0') || !Array.isArray(args)) {
+    throw new Error('INVALID_INPUT');
+  }
+  const commandLine = [exe, ...args].map(windowsArgument).join(' ');
+  if (commandLine.length >= 32767) throw new Error('INVALID_INPUT');
+  const env = {
+    ...(options.env ?? process.env),
+    CODEX_MANAGER_LAUNCH_EXE: exe,
+    CODEX_MANAGER_LAUNCH_CMD: commandLine,
+    CODEX_MANAGER_LAUNCH_CWD: cwd,
+  };
+  let stdout;
+  try {
+    ({ stdout } = await runFile(systemExe('WindowsPowerShell/v1.0/powershell.exe'), [
+      '-NoProfile', '-NonInteractive', '-Command',
+      `$ErrorActionPreference = 'Stop'
+       $exe = $env:CODEX_MANAGER_LAUNCH_EXE
+       $cmd = $env:CODEX_MANAGER_LAUNCH_CMD
+       $cwd = $env:CODEX_MANAGER_LAUNCH_CWD
+       Remove-Item Env:CODEX_MANAGER_LAUNCH_EXE, Env:CODEX_MANAGER_LAUNCH_CMD, Env:CODEX_MANAGER_LAUNCH_CWD -ErrorAction SilentlyContinue
+       Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class CodexConsoleProcess {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  private struct STARTUPINFO {
+    public int cb;
+    public string lpReserved, lpDesktop, lpTitle;
+    public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+    public short wShowWindow, cbReserved2;
+    public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  private struct PROCESS_INFORMATION {
+    public IntPtr hProcess, hThread;
+    public int dwProcessId, dwThreadId;
+  }
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  private static extern bool CreateProcessW(
+    string lpApplicationName, StringBuilder lpCommandLine,
+    IntPtr lpProcessAttributes, IntPtr lpThreadAttributes,
+    bool bInheritHandles, uint dwCreationFlags,
+    IntPtr lpEnvironment, string lpCurrentDirectory,
+    ref STARTUPINFO lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
+  [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+  public static int Start(string exe, string commandLine, string workingDirectory) {
+    const int STARTF_USESHOWWINDOW = 0x00000001;
+    const short SW_SHOWNORMAL = 1;
+    const uint CREATE_NEW_CONSOLE = 0x00000010;
+    var startup = new STARTUPINFO();
+    startup.cb = Marshal.SizeOf(startup);
+    startup.dwFlags = STARTF_USESHOWWINDOW;
+    startup.wShowWindow = SW_SHOWNORMAL;
+    PROCESS_INFORMATION process;
+    var mutableCommandLine = new StringBuilder(commandLine);
+    if (!CreateProcessW(exe, mutableCommandLine, IntPtr.Zero, IntPtr.Zero, false,
+        CREATE_NEW_CONSOLE, IntPtr.Zero, workingDirectory, ref startup, out process)) {
+      throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return process.dwProcessId;
+  }
+}
+'@
+       [CodexConsoleProcess]::Start($exe, $cmd, $cwd)`,
+    ], { windowsHide: true, timeout: 10000, maxBuffer: 4096, env }));
+  } catch {
+    throw new Error('OPEN_FAILED');
+  }
+  const pid = Number(stdout.trim());
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('OPEN_FAILED');
+  return pid;
 }
 
 export function allowedLoginUrl(value) {

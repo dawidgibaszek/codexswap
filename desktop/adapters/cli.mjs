@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { lstat, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { codexEnvironment, codexOptions, executable, launch, local, plainPath, runFile, systemExe, uuid, windows } from '../platform.mjs';
+import { codexEnvironment, codexOptions, executable, launchConsole, local, plainPath, runFile, uuid, windows } from '../platform.mjs';
 
 export async function detect() {
   const bin = await executable(windows ? 'codex.exe' : 'codex', [
@@ -20,7 +20,7 @@ export async function detect() {
 export async function open(bin, home, cwd, sessionId) {
   if (!windows) throw new Error('TERMINAL_UNAVAILABLE');
   if (sessionId && !uuid.test(sessionId)) throw new Error('INVALID_INPUT');
-  return launch(systemExe('conhost.exe'), [bin, ...codexOptions, ...(sessionId ? ['resume', sessionId] : [])],
+  return launchConsole(bin, [...codexOptions, ...(sessionId ? ['resume', sessionId] : [])],
     { cwd, env: codexEnvironment(home) });
 }
 
@@ -28,7 +28,7 @@ export function openLocalHistory(bin) {
   if (!windows) throw new Error('TERMINAL_UNAVAILABLE');
   const configuredHome = process.env.CODEX_HOME;
   const home = configuredHome && path.isAbsolute(configuredHome) ? configuredHome : path.join(homedir(), '.codex');
-  return launch(systemExe('conhost.exe'), [bin, 'resume', '--all'], { cwd: homedir(), env: codexEnvironment(home) });
+  return launchConsole(bin, ['resume', '--all'], { cwd: homedir(), env: codexEnvironment(home) });
 }
 
 export async function sharedCliHome(profileRoot, create = true) {

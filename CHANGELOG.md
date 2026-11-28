@@ -1,5 +1,9 @@
 # Dziennik zmian
 
+## 0.1.24 · 28 listopada 2026
+
+- Naprawiono otwieranie i wznawianie sesji **Codex CLI** oraz lokalnej historii CLI na Windows 11, uruchamiając konsolę bezpośrednio z flagą `CREATE_NEW_CONSOLE` i zachowując dokładne cytowanie argumentów oraz śledzenie PID procesu `codex.exe`.
+
 ## 0.1.23 · 27 listopada 2026
 
 - Przy otwieraniu nowego lub zapisanego czatu można wybrać konto.

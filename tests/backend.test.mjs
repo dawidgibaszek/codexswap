@@ -8,7 +8,7 @@ import path from 'node:path';
 import { Store, validSetting } from '../desktop/store.mjs';
 import { AppServer, accountKey, accountView, limitEvidence, sessionView, usageState, windowsView } from '../desktop/protocol.mjs';
 import { readSessionMessages } from '../desktop/session-transfer.mjs';
-import { allowedLoginUrl, codexEnvironment, profileHome, runFile, uuid } from '../desktop/platform.mjs';
+import { allowedLoginUrl, codexEnvironment, profileHome, runFile, uuid, windowsArgument } from '../desktop/platform.mjs';
 import { Manager } from '../desktop/service.mjs';
 import { Chat } from '../desktop/chat.mjs';
 import { recentSessionUsage } from '../desktop/session-usage.mjs';
@@ -823,6 +823,15 @@ test('VS Code opens the isolated profile only after checking saved login', async
   assert.equal(wroteKeyring, true);
 });
 
+test('Windows command-line argument quoting preserves quotes and trailing backslashes', () => {
+  assert.equal(windowsArgument(''), '""');
+  assert.equal(windowsArgument('-c'), '-c');
+  assert.equal(windowsArgument('cli_auth_credentials_store="keyring"'), '"cli_auth_credentials_store=\\"keyring\\""');
+  assert.equal(windowsArgument('C:\\Work Space\\'), '"C:\\Work Space\\\\"');
+  assert.equal(windowsArgument('a\\"b'), '"a\\\\\\"b"');
+  assert.throws(() => windowsArgument('bad\0arg'), /INVALID_INPUT/);
+});
+
 test('new and resumed Windows consoles receive the chosen private home and arguments', async (t) => {
   if (process.platform !== 'win32') return t.skip('Windows console integration');
   const compiler = path.join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe');
@@ -839,7 +848,17 @@ test('new and resumed Windows consoles receive the chosen private home and argum
             new[] { Environment.GetEnvironmentVariable("CODEX_HOME"), args[0] });
           return;
         }
-        File.WriteAllLines("console-result", new[] { Environment.GetEnvironmentVariable("CODEX_HOME"), args[1], string.Join(" ", args) });
+        var interactive = (!Console.IsInputRedirected && !Console.IsOutputRedirected).ToString().ToLowerInvariant();
+        var leaked = Environment.GetEnvironmentVariable("CODEX_MANAGER_LAUNCH_EXE") ?? "";
+        var target = args.Length == 2 && args[0] == "resume" && args[1] == "--all"
+          ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "history-result")
+          : "console-result";
+        File.WriteAllLines(target, new[] {
+          Environment.GetEnvironmentVariable("CODEX_HOME"),
+          args.Length > 1 ? args[1] : "",
+          interactive + ":" + leaked,
+          string.Join(" ", args)
+        });
       }
     }`);
   await runFile(compiler, ['/nologo', '/out:' + bin, source], { windowsHide: true });
@@ -865,12 +884,16 @@ test('new and resumed Windows consoles receive the chosen private home and argum
     await delay(50);
     output = await readFile(result, 'utf8').catch(() => null);
   }
-  assert.deepEqual(output?.trim().split(/\r?\n/).slice(0, 2), [path.join(root, chosen), 'cli_auth_credentials_store="keyring"']);
+  assert.deepEqual(output?.trim().split(/\r?\n/).slice(0, 3), [
+    path.join(root, chosen),
+    'cli_auth_credentials_store="keyring"',
+    'true:',
+  ]);
   assert.equal(store.pid(oldProfile), process.pid);
   assert.equal(store.db.prepare('SELECT count(*) AS n FROM leases WHERE profile=?').get(chosen).n, 2);
 
   store.db.prepare('DELETE FROM leases WHERE profile=?').run(chosen);
-  const project = path.join(root, 'Resume Project');
+  const project = path.join(root, 'Resume [Project]');
   await mkdir(project);
   const session = 'ded0ad52-8dae-450a-9df4-6294ddca3f6c';
   manager.sessions.set(chosen, { items: [{ id: session, resumeId: session, cwd: project, status: 'notLoaded' }] });
@@ -881,8 +904,32 @@ test('new and resumed Windows consoles receive the chosen private home and argum
     await delay(50);
     output = await readFile(path.join(project, 'console-result'), 'utf8').catch(() => null);
   }
-  assert.equal(output?.trim().split(/\r?\n/)[0], path.join(root, chosen));
+  assert.deepEqual(output?.trim().split(/\r?\n/).slice(0, 3), [
+    path.join(root, chosen),
+    'cli_auth_credentials_store="keyring"',
+    'true:',
+  ]);
   assert.ok(output?.trim().endsWith('resume ' + session));
+
+  const previousHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = path.join(root, 'standard-home');
+  try {
+    assert.equal(await manager.run('openLocalHistory'), true);
+    output = null;
+    for (let i = 0; i < 100 && !output; i++) {
+      await delay(50);
+      output = await readFile(path.join(root, 'history-result'), 'utf8').catch(() => null);
+    }
+    assert.deepEqual(output?.trim().split(/\r?\n/), [
+      path.join(root, 'standard-home'),
+      '--all',
+      'true:',
+      'resume --all',
+    ]);
+  } finally {
+    if (previousHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previousHome;
+  }
 
   await openIde(bin, { home: path.join(root, chosen) });
   output = null;
