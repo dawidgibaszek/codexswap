@@ -166,6 +166,11 @@ export function limitEvidence(response) {
     allowed: typeof response?.ordinaryUsageAllowed === 'boolean' ? response.ordinaryUsageAllowed : null };
 }
 
+export function resetCreditCount(response) {
+  const count = response?.rateLimitResetCredits?.availableCount;
+  return Number.isSafeInteger(count) && count >= 0 ? count : null;
+}
+
 export const MAX_USAGE_AGE = 15 * 60 * 1000;
 
 export function usageState(windows, updatedAt, now = Date.now(), evidence = {}) {

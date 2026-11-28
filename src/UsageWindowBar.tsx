@@ -2,10 +2,10 @@ import { formatDate, type UsageWindow } from './model';
 
 type Translate = (en: string, pl: string) => string;
 
-function windowLabel(minutes: number | null, key: string, t: Translate) {
-  if (minutes === 10080) return t('Weekly', 'Tydzień');
-  if (minutes && minutes % 60 === 0) return t(minutes / 60 + 'h window', 'Okno ' + minutes / 60 + ' godz.');
-  if (minutes) return t(minutes + ' min window', 'Okno ' + minutes + ' min');
+export function windowLabel(minutes: number | null, key: string, t: Translate, compact = false) {
+  if (minutes === 10080) return compact ? t('week', 'tydz.') : t('Weekly', 'Tydzień');
+  if (minutes && minutes % 60 === 0) return compact ? minutes / 60 + ' h' : t(minutes / 60 + 'h window', 'Okno ' + minutes / 60 + ' godz.');
+  if (minutes) return compact ? minutes + ' min' : t(minutes + ' min window', 'Okno ' + minutes + ' min');
   return key === 'primary' ? t('Primary', 'Główne') : t('Secondary', 'Dodatkowe');
 }
 

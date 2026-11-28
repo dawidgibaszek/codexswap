@@ -118,8 +118,9 @@ export class Store {
   get profiles() {
     return this.db.prepare('SELECT * FROM profiles ORDER BY position,created').all().map((row) => {
       const { notified, usage, position, ...view } = row;
-      const { windows, evidence } = decodeUsage(usage);
-      return { ...view, windows, blockedScopes: evidence.blockedScopes ?? [], state: row.error && row.updated ? 'stale' : usageState(windows, row.updated, Date.now(), evidence) };
+      const { windows, evidence, resetCredits = null } = decodeUsage(usage);
+      return { ...view, windows, resetCredits, blockedScopes: evidence.blockedScopes ?? [],
+        state: row.error && row.updated ? 'stale' : usageState(windows, row.updated, Date.now(), evidence) };
     });
   }
   profile(id) {
@@ -177,6 +178,11 @@ export class Store {
   identity(id) {
     return this.db.prepare('SELECT fingerprint FROM identities WHERE profile=?').get(id)?.fingerprint ?? null;
   }
+  resetAttempt(identity) { return this.readSetting('resetAttempt:' + identity); }
+  saveResetAttempt(identity, key) {
+    if (key) this.setting('resetAttempt:' + identity, key);
+    else this.db.prepare('DELETE FROM settings WHERE key=?').run('resetAttempt:' + identity);
+  }
   bindIdentity(id, fingerprint, previous) {
     if (previous) {
       if (!this.db.prepare('UPDATE identities SET fingerprint=? WHERE profile=? AND fingerprint=?').run(fingerprint, id, previous).changes) throw new Error('ACCOUNT_MISMATCH');
@@ -189,7 +195,7 @@ export class Store {
     this.db.prepare("UPDATE profiles SET usage='[]',updated=NULL,notified=NULL WHERE id=?").run(id);
   }
   error(id, code) { this.db.prepare('UPDATE profiles SET error=? WHERE id=?').run(code, id); }
-  usage(id, windows, now, evidence = {}) {
+  usage(id, windows, now, evidence = {}, resetCredits = null) {
     const previous = this.profile(id);
     const state = usageState(windows, now, now, evidence);
     const old = decodeUsage(previous.usage);
@@ -201,7 +207,7 @@ export class Store {
     const notify = signature && signature !== previous.notified;
     this.transaction(() => {
       this.db.prepare('UPDATE profiles SET usage=?,updated=?,error=NULL,notified=? WHERE id=?')
-        .run(JSON.stringify({ windows, evidence }), now, notified, id);
+        .run(JSON.stringify({ windows, evidence, resetCredits }), now, notified, id);
       if (notify) this.log(kind);
     });
     return notify ? kind : null;

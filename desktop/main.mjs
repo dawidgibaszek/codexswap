@@ -21,6 +21,7 @@ const validErrors = new Set([
   'LOGIN_UNCONFIRMED', 'ACCOUNT_MISMATCH', 'CODEX_UNAVAILABLE', 'CODEX_REQUEST_FAILED', 'CODEX_TIMEOUT', 'UNSAFE_PATH',
   'UNEXPECTED_PROFILE_FILE', 'PROFILE_CONFIG_UNSUPPORTED', 'PROFILE_CONFIG_SYNTAX', 'PROFILE_CONFIG_ISOLATION',
   'PROFILE_CONFIG_TOO_LARGE', 'TERMINAL_UNAVAILABLE', 'OPEN_FAILED',
+  'RESET_RESULT_UNKNOWN', 'USAGE_OWNER_MISMATCH',
   'SHARED_PROCESS_SCAN_FAILED', 'SHARED_CONFIG_UNSUPPORTED', 'SHARED_ACCOUNT_MISMATCH', 'SHARED_CONFIG_SAVE_FAILED', 'SHARED_BROWSER_REQUIRED',
   'IDE_PROFILE_UNSUPPORTED', 'IDE_ALREADY_RUNNING', 'DESKTOP_HOME_MISMATCH', 'DESKTOP_ALREADY_RUNNING', 'CLOSE_CLIENTS_FAILED',
 ]);
@@ -125,6 +126,21 @@ const system = {
         ? 'Usunięcie dotyczy wybranego lokalnego zapisu. Powiązane kopie na innych kontach można usunąć osobno.'
         : 'This deletes the selected local record. You can delete linked copies on other accounts separately.'].join('\n'),
       buttons: polish ? ['Anuluj', 'Usuń sesję'] : ['Cancel', 'Delete session'],
+    });
+    return response === 1;
+  },
+  confirmResetCredit: async ({ name, email, workspaceId }, retry) => {
+    const polish = manager.store.readSetting('language') === 'pl';
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'question', title: 'CodexSwap', noLink: true, cancelId: 0, defaultId: 0,
+      message: retry ? (polish ? 'Sprawdzić wynik próby resetu?' : 'Check the reset attempt?')
+        : (polish ? 'Wykorzystać jeden ręczny reset limitu?' : 'Use one manual limit reset?'),
+      detail: [name, email, workspaceId, retry
+        ? (polish ? 'Codex ponowi to samo żądanie. Ponowienie może wykorzystać jeden reset, jeśli poprzednia próba nie została wykonana.'
+          : 'Codex will retry the same request. A reset may be used if the first attempt did not complete.')
+        : (polish ? 'Reset odnowi limity kwalifikujące się do resetu i zużyje jeden dostępny reset.'
+          : 'This renews eligible limit windows and uses one available reset.')].filter(Boolean).join('\n'),
+      buttons: polish ? ['Anuluj', retry ? 'Sprawdź wynik' : 'Wykorzystaj reset'] : ['Cancel', retry ? 'Check result' : 'Use reset'],
     });
     return response === 1;
   },

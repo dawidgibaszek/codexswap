@@ -14,10 +14,11 @@ import { Sessions } from './Sessions';
 import { ChatWorkspace } from './ChatWorkspace';
 import { Skills } from './Skills';
 import { UsageDashboard } from './UsageDashboard';
+import { accountOption, ResetCredits } from './AccountUsage';
 import {
   blank, clientNames, colors, errors, eventNames, formatDate, matches, nextReset, relative,
   routes, type Chat, type Client, type ClientKey, type Event, type Fields, type Payload, type Profile, type Route,
-  type LimitState, type Settings, type Snapshot,
+  type LimitState, type Settings, type Snapshot, type StandardReading,
 } from './model';
 
 const navIcons = [LayoutGrid, UsersRound, Monitor, ChartNoAxesCombined, Folder, Zap, Activity, ShieldCheck, Settings2, Blocks];
@@ -81,9 +82,9 @@ function ProfileMenu({ p, t, send, edit, remove, sessions, launch, cli }: {
     </div>
   </details>;
 }
-function ProfileCard({ p, selected, t, language, send, edit, remove, sessions, launch, select, cli, reorder, loginDisabled, loginBusy }: {
+function ProfileCard({ p, selected, t, language, send, edit, remove, sessions, launch, select, cli, reorder, loginDisabled, loginBusy, resetControl }: {
   p: Profile; selected: boolean; t: Text; language: string; send: Send; edit: () => void; remove: () => void; sessions: () => void; launch: () => void; select: () => void; cli: boolean; reorder?: boolean; loginDisabled: boolean;
-  loginBusy: boolean;
+  loginBusy: boolean; resetControl: React.ReactNode;
 }) {
   const status = p.auth === 'reauth' ? 'reauth' : p.state;
   return <article className={'panel profile-card' + (selected ? ' selected' : '')} draggable={reorder}
@@ -100,6 +101,7 @@ function ProfileCard({ p, selected, t, language, send, edit, remove, sessions, l
       {p.windows.length ? p.windows.map((w) => <WindowBar key={w.key} window={w} stale={p.state === 'stale'} t={t} language={language}/>)
         : <div className="quiet"><CircleAlert size={15}/>{p.error === 'USAGE_OWNER_MISMATCH' ? t('Usage belongs to a different account or workspace', 'Odczyt dotyczy innego konta lub obszaru roboczego') : p.auth === 'reauth' ? t('Reconnect to see usage', 'Zaloguj się, aby sprawdzić limity') : t('Usage data unavailable', 'Dane o limitach niedostępne')}</div>}
     </div>
+    {resetControl}
     {p.error && <small className="profile-error">{t(...(errors[p.error] ?? errors.USAGE_UNAVAILABLE))}</small>}
     {p.auth === 'signedIn' && <button className="btn profile-launch" disabled={!cli} onClick={launch}><Terminal size={16}/>{t('Open new CLI session', 'Otwórz nową sesję CLI')}<ChevronRight size={16}/></button>}
     <div className="profile-foot"><span title={formatDate(p.updated, language)}><Clock3 size={13}/>{relative(p.updated, language)}</span>
@@ -264,6 +266,16 @@ function App() {
             : tr('No new usage data.', 'Brak nowych odczytów limitów.');
         setRefreshMessage(result);
       }
+      if (action === 'redeemReset' && value) {
+        const { outcome, refreshed } = value as { outcome: string; refreshed: boolean };
+        const used = outcome === 'reset' || outcome === 'alreadyRedeemed';
+        const message = used ? tr('Manual reset used.', 'Wykorzystano ręczny reset.')
+          : outcome === 'nothingToReset' ? tr('Codex reports no limit window eligible for reset.', 'Codex nie zgłasza żadnego okna limitu kwalifikującego się do resetu.')
+          : outcome === 'noCredit' ? tr('No manual resets are available.', 'Brak dostępnych ręcznych resetów.')
+          : tr('Codex did not report a reset balance.', 'Codex nie podał liczby dostępnych resetów.');
+        showToast(refreshed ? message : message + ' ' + tr('Could not refresh limits. Refresh to see the current balance.',
+          'Nie udało się odczytać limitów. Odśwież dane, aby zobaczyć aktualną liczbę resetów.'), !refreshed || !used);
+      }
       if (action === 'deleteSession' && value === true) showToast(tr('Local session deleted.', 'Usunięto lokalną sesję.'));
       if (action === 'copySession') showToast(tr('Session ID copied', 'Skopiowano identyfikator sesji'));
       if (action === 'copyLoginLink' && value === true) showToast(tr('Sign-in link copied.', 'Skopiowano link do logowania.'));
@@ -346,7 +358,9 @@ function App() {
     const launched = standardHistory ? await send('openLocalHistory') : await send('open', { key: 'cli', id, thread });
     if (launched === true) setOverlay((active) => active?.type === 'launch' && active.id === id ? null : active);
   }
-  const actions = (p: Profile) => ({ p, selected: p.id === selected, t, language, send, cli,
+  const resetControl = (id: string, reading: Profile | StandardReading) =>
+    <ResetCredits reading={reading} t={t} disabled={!cli || !!busy} onRedeem={() => void send('redeemReset', { id })}/>;
+  const actions = (p: Profile) => ({ p, selected: p.id === selected, t, language, send, cli, resetControl: resetControl(p.id, p),
     loginDisabled: !cli || p.running || (!!busy && !(login?.target === 'profile' && login.profile === p.id && ['browser', 'copied'].includes(login.stage))),
     loginBusy: !!busy,
     edit: () => setOverlay({ type: 'profile', profile: p }), remove: () => setOverlay({ type: 'remove', profile: p }),
@@ -491,7 +505,8 @@ function App() {
               <div>{standard.windows.map((w) => <WindowBar key={w.key} window={w} stale={standard.state === 'stale'} t={t} language={language}/>)}
                 {!standard.windows.length && <small>{t('No window percentages reported', 'Brak odczytu procentowego')}</small>}
                 <QuotaNotice reading={standard} t={t}/></div>
-              <div><strong>{t(...stateText[standard.state])}</strong><p>{formatDate(standard.updated, language)}</p></div>
+              <div><strong>{t(...stateText[standard.state])}</strong><p>{formatDate(standard.updated || null, language)}</p>
+                {resetControl('standard', standard)}</div>
             </div> : <p className="quiet">{snapshot.standardUsage?.status === 'error' ? t(...(errors[snapshot.standardUsage.error] ?? errors.USAGE_UNAVAILABLE))
               : snapshot.standardUsage?.status === 'signedOut' ? t('No ChatGPT login in the standard CLI.', 'Brak logowania ChatGPT w zwykłym CLI.')
               : t('Choose Refresh to read the login used by the codex command.', 'Kliknij Odśwież, aby odczytać limity konta używanego przez polecenie codex.')}</p>}
@@ -530,9 +545,9 @@ function App() {
                 <button aria-pressed={table} onClick={() => setTable(true)} aria-label={t('Table', 'Tabela')}><List size={17}/></button></div>
             </div>
             {!profiles.length ? noProfiles : !shown.length ? <Empty icon={Search} title={t('No matching profiles', 'Brak pasujących profili')} body={t('Try a different search or filter.', 'Zmień wyszukiwanie lub filtr.')}/>
-              : table ? <div className="panel table-wrap"><table><thead><tr><th>{t('Profile', 'Profil')}</th><th>{t('Authentication', 'Uwierzytelnienie')}</th><th>{t('Limit', 'Limit')}</th><th>{t('Updated', 'Aktualizacja')}</th><th/></tr></thead><tbody>
+              : table ? <div className="panel table-wrap"><table><thead><tr><th>{t('Profile', 'Profil')}</th><th>{t('Authentication', 'Uwierzytelnienie')}</th><th>{t('Limit', 'Limit')}</th><th>{t('Manual resets', 'Ręczne resety')}</th><th>{t('Updated', 'Aktualizacja')}</th><th/></tr></thead><tbody>
                 {shown.map((p) => <tr key={p.id}><td><div className="table-profile"><Avatar profile={p}/><button className="text-btn" onClick={actions(p).edit}>{p.name}</button></div></td>
-                  <td>{t(...stateText[p.auth])}</td><td>{t(...stateText[p.state])}</td><td>{relative(p.updated, language)}</td>
+                  <td>{t(...stateText[p.auth])}</td><td>{t(...stateText[p.state])}</td><td>{resetControl(p.id, p)}</td><td>{relative(p.updated, language)}</td>
                   <td><div className="account-table-actions">{p.auth === 'signedIn' && <button className="btn" onClick={() => void selectAccount(p.id)}>{t('Use account', 'Użyj konta')}</button>}<ProfileMenu {...actions(p)}/></div></td></tr>)}</tbody></table></div>
                 : <div className="grid profile-grid">{shown.map((p) => <ProfileCard key={p.id} {...actions(p)} reorder={sort === 'manual' && !search && filter === 'all'}/>)}</div>}
           </>}
@@ -555,14 +570,15 @@ function App() {
             </div>}
             <div className="panel usage-panel"><Section title={t('Usage by account', 'Wykorzystanie według konta')} caption={t('Source · Codex App Server', 'Źródło · Codex App Server')}/>
               {profiles.length ? profiles.map((p) => <div className="usage-row" key={p.id}><div className="table-profile"><Avatar profile={p}/><span className="usage-profile"><strong>{p.name}</strong>{p.email && <small>{p.email}</small>}<small>{t(...stateText[p.state])}</small></span></div>
-                <div><QuotaNotice reading={p} t={t}/>{p.windows.length ? p.windows.map((w) => <WindowBar key={w.key} window={w} stale={p.state === 'stale'} t={t} language={language}/>) : <p className="muted">{t('No current usage data', 'Brak bieżących danych o limitach')}</p>}</div>
+                <div><QuotaNotice reading={p} t={t}/>{p.windows.length ? p.windows.map((w) => <WindowBar key={w.key} window={w} stale={p.state === 'stale'} t={t} language={language}/>) : <p className="muted">{t('No current usage data', 'Brak bieżących danych o limitach')}</p>}
+                  {resetControl(p.id, p)}</div>
                 <div className="usage-reset"><Clock3 size={15}/><span>{t('Next reset', 'Najbliższy reset')}<strong>{formatDate(nextReset([p]), language)}</strong>
                   <small>{p.error ? t(...(errors[p.error] ?? errors.USAGE_UNAVAILABLE)) : t('Updated', 'Aktualizacja') + ' ' + relative(p.updated, language)}</small>
                   {p.auth === 'signedIn' && <button className="text-btn" disabled={!cli || !!busy} onClick={() => showLaunch(p.id)}><Terminal size={14}/>{t('Open new CLI session', 'Otwórz nową sesję CLI')}</button>}</span></div></div>)
                 : <div className="quiet"><CircleAlert size={16}/>{t('Add a CLI profile and sign in to see account usage.', 'Dodaj profil CLI i zaloguj się, aby sprawdzić limity.')}</div>}
             </div>
           </>}
-          {route === 'Skills' && <Skills profiles={profiles} t={t} send={send}/>}
+          {route === 'Skills' && <Skills profiles={profiles} standardUsage={standard} t={t} language={language} send={send}/>}
           <div hidden={route !== 'Sessions'}>
             <ChatWorkspace chats={chats} active={activeChat} select={(id) => {
               if (!id) setSessionRevision((revision) => revision + 1);
@@ -586,7 +602,7 @@ function App() {
                 <small>{t('Applies to new CLI sessions opened from Integrations.', 'Dotyczy nowych sesji CLI otwieranych z ekranu Integracje.')}</small></span>
                 <select aria-label={t('Default CLI profile', 'Domyślny profil CLI')} value={cliProfile ?? ''} onChange={(e) => void send('assignCli', { id: e.target.value })}>
                   <option value="">{t('Unassigned', 'Nieprzypisany')}</option>
-                  {profiles.filter((p) => p.auth === 'signedIn').map((p) => <option value={p.id} key={p.id}>{p.name}</option>)}</select></label>}
+                  {profiles.filter((p) => p.auth === 'signedIn').map((p) => <option value={p.id} key={p.id}>{accountOption(p.name, p, t, language)}</option>)}</select></label>}
             </div>
             <div className="panel settings-panel"><Section title={t('Usage monitoring', 'Monitorowanie limitów')}/>
               {switchRow('monitoring', t('Automatic refresh', 'Automatyczne odświeżanie'), t('Periodically check managed CLI profiles.', 'Okresowo sprawdzaj zarządzane profile CLI.'))}
@@ -683,7 +699,7 @@ function App() {
       <label className="form-field">{t('Account for this chat', 'Konto dla tego czatu')}
         <select value={chatAccount.target} disabled={!!busy}
           onChange={(event) => setOverlay({ ...chatAccount, target: event.target.value })}>
-          {shareTargets.map((p) => <option key={p.id} value={p.id} disabled={p.running}>{[p.name, p.email].filter(Boolean).join(' · ')}</option>)}
+          {shareTargets.map((p) => <option key={p.id} value={p.id} disabled={p.running}>{accountOption(p.name, p, t, language)}{p.email && ' · ' + p.email}</option>)}
         </select>
       </label>
       {chatAccount.session && chatAccount.session.source !== chatAccount.target && <p>
@@ -704,7 +720,7 @@ function App() {
       <label className="form-field">{t('Target account', 'Konto docelowe')}
         <select aria-label={t('Target account', 'Konto docelowe')} value={sharingSession.target} disabled={!!busy}
           onChange={(event) => setOverlay({ ...sharingSession, target: event.target.value })}>
-          {shareTargets.map((p) => <option key={p.id} value={p.id}>{[p.name, p.email].filter(Boolean).join(' · ')}</option>)}
+          {shareTargets.map((p) => <option key={p.id} value={p.id}>{accountOption(p.name, p, t, language)}{p.email && ' · ' + p.email}</option>)}
         </select>
       </label>
       <label className="form-field">{t('Open in', 'Otwórz w')}
@@ -784,7 +800,7 @@ function App() {
       <label className="field-search command-input"><Search size={17}/><input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('Find a page or account…', 'Znajdź ekran lub konto…')}/><kbd>Esc</kbd></label>
       <div className="command-list">
         {routes.filter((name) => title(name).toLowerCase().includes(query.toLowerCase())).map((name) => <button key={name} onClick={() => navigate(name)}><Command size={15}/>{title(name)}<ArrowRight size={13}/></button>)}
-        {profiles.filter((p) => matches(p, query)).map((p) => <button key={p.id} onClick={() => { setRoute('Accounts'); setOverlay({ type: 'profile', profile: p }); }}><UsersRound size={15}/>{p.name}<ArrowRight size={13}/></button>)}
+        {profiles.filter((p) => matches(p, query)).map((p) => <button key={p.id} onClick={() => { setRoute('Accounts'); setOverlay({ type: 'profile', profile: p }); }}><UsersRound size={15}/>{accountOption(p.name, p, t, language)}<ArrowRight size={13}/></button>)}
         {!query && <button onClick={add}><Plus size={15}/>{t('Add account', 'Dodaj konto')}<ArrowRight size={13}/></button>}
       </div></Modal>}
     {toast && !launchingProfile && !usingAccount && !sharingSession && !chatAccount && <div role={toast.error ? 'alert' : 'status'} className={'toast' + (toast.error ? ' error' : '')}>{toast.error ? <CircleAlert size={18}/> : <Check size={18}/>}<span>{toast.text}</span><button className="icon-btn" aria-label={t('Dismiss', 'Zamknij')} onClick={() => setToast(null)}><X size={15}/></button></div>}

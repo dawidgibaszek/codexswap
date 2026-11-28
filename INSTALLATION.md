@@ -3,7 +3,7 @@
 Pobierz instalator dla Windows x64 z [najnowszego wydania na GitHubie](https://github.com/dawidgibaszek/codexswap/releases/latest). Instalator NSIS jest niepodpisany. Porównaj sumę SHA-256 pobranego pliku z plikiem `SHA256SUMS.txt` dostępnym w tym samym wydaniu.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath '.\CodexSwap-Setup-0.1.27-win-x64.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\CodexSwap-Setup-0.1.28-win-x64.exe'
 ```
 
 Uruchom instalator, wybierz katalog i otwórz **Codex Manager** z menu Start. Do uruchomienia potrzebny jest tylko Windows. Funkcje zarządzanego CLI wymagają odrębnej, oficjalnej instalacji Codex CLI 0.172.0.

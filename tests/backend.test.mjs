@@ -85,6 +85,65 @@ test('retention caps legacy settings and expires local edits separately from eve
   }
 });
 
+test('manual reset verifies ownership and retries an unconfirmed redemption with the original key', async (t) => {
+  const store = new Store(':memory:');
+  t.after(() => store.db.close());
+  const root = await temp(t);
+  const id = store.add(profile);
+  const duplicate = store.add({ ...profile, name: 'Second profile for the same account' });
+  const workspace = 'fixture-workspace';
+  const account = { account: { type: 'chatgpt', email: 'fixture@example.com', planType: 'plus' },
+    workspaceRouting: { chatgptAccountId: workspace } };
+  const identity = accountKey(account);
+  for (const profileId of [id, duplicate]) {
+    store.bindIdentity(profileId, identity);
+    store.applyAccount(profileId, accountView(account), Date.now(), workspace);
+  }
+  let consent = false;
+  let matched = true;
+  let charged = false;
+  const attempts = [];
+  const makeManager = () => {
+    const manager = new Manager(store, root, { confirmResetCredit: async ({ name }) => {
+      assert.equal(name, profile.name);
+      return consent;
+    } });
+    manager.clients.cli = { supported: true, bin: 'fixture' };
+    manager.rpc = async (_id, callback, allowRunning, options) => {
+      assert.equal(allowRunning, true);
+      assert.equal(options.requiredWorkspace, workspace);
+      return callback({ request: async (method, params) => {
+        if (method === 'account/read') return matched ? account : { ...account, workspaceRouting: { chatgptAccountId: 'wrong' } };
+        if (method === 'account/rateLimits/read') return { accountId: workspace,
+          rateLimitResetCredits: { availableCount: charged ? 0 : 1 },
+          rateLimits: { primary: { usedPercent: charged ? 0 : 100 } } };
+        assert.equal(method, 'account/rateLimitResetCredit/consume');
+        assert.match(params.idempotencyKey, uuid);
+        attempts.push(params.idempotencyKey);
+        if (charged) return { outcome: 'alreadyRedeemed' };
+        charged = true;
+        throw new Error('CODEX_TIMEOUT');
+      } });
+    };
+    return manager;
+  };
+  const manager = makeManager();
+  assert.equal(await manager.run('redeemReset', { id }), false);
+  consent = true;
+  matched = false;
+  await assert.rejects(manager.run('redeemReset', { id }), /USAGE_OWNER_MISMATCH/);
+  assert.deepEqual(attempts, []);
+  matched = true;
+  await assert.rejects(manager.run('redeemReset', { id }), /RESET_RESULT_UNKNOWN/);
+  assert.ok(manager.view().profiles.every((p) => p.resetPending));
+  const reopened = makeManager();
+  assert.deepEqual(await reopened.run('redeemReset', { id }), { outcome: 'alreadyRedeemed', refreshed: true });
+  assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  assert.ok(reopened.view().profiles.every((p) => p.resetCredits === 0 && !p.resetPending && p.windows[0].used === 0));
+  assert.deepEqual(await reopened.run('redeemReset', { id }), { outcome: 'noCredit', refreshed: true });
+  assert.equal(attempts.length, 2);
+});
+
 test('usage refresh and shared history leave settings available while a profile is slow', async (t) => {
   const store = new Store(':memory:');
   t.after(() => store.db.close());

@@ -18,6 +18,49 @@ function fixture(): Snapshot {
 }
 const shot = (page: Page, name: string) => page.screenshot({ path: screenshots + '/' + name + '.png', fullPage: true, animations: 'disabled' });
 
+test('manual reset balance appears across account views and selectors show remaining capacity', async ({ page }) => {
+  const snapshot = fixture();
+  const now = Date.now();
+  snapshot.profiles[0] = { ...snapshot.profiles[0], resetCredits: 2, updated: now,
+    windows: [{ key: 'primary', used: 30, minutes: 300, reset: now + 3600000 }] };
+  snapshot.profiles[1] = { ...snapshot.profiles[1], resetCredits: 0 };
+  await page.addInitScript((state) => {
+    let receive: ((state: Snapshot) => void) | undefined;
+    window.manager = {
+      watch: (callback) => { receive = callback; return () => {}; },
+      navigate: () => () => {},
+      run: async (action, data) => {
+        if (action === 'snapshot') return { value: state };
+        if (action === 'redeemReset' && data?.id === 'fixture-0') {
+          state.profiles[0] = { ...state.profiles[0], resetCredits: 1, windows: state.profiles[0].windows.map((w) => ({ ...w, used: 0 })) };
+          receive?.(state);
+          return { value: { outcome: 'reset', refreshed: true } };
+        }
+        if (action === 'sessions' || action === 'sessionsCached') return { value: { items: [], more: false } };
+        return { error: 'INVALID_INPUT' };
+      },
+    };
+  }, snapshot);
+  const nav = page.getByRole('navigation');
+  await page.goto('/');
+  await expect(page.getByText('Available manual resets')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Use reset', exact: true })).toHaveCount(1);
+  await nav.getByRole('button', { name: 'Accounts', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Use reset', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await expect(page.getByRole('columnheader', { name: 'Manual resets' })).toBeVisible();
+  await nav.getByRole('button', { name: 'Usage', exact: true }).click();
+  const selector = page.getByRole('combobox', { name: 'Usage account' });
+  await expect(selector.getByRole('option', { name: 'Studio Primary · 70% left (5 h)' })).toBeAttached();
+  await page.getByRole('button', { name: 'Use reset', exact: true }).click();
+  await expect(page.getByText('Manual reset used.')).toBeVisible();
+  await expect(selector.getByRole('option', { name: 'Studio Primary · 100% left (5 h)' })).toBeAttached();
+  await nav.getByRole('button', { name: 'Sessions', exact: true }).click();
+  const history = page.getByRole('combobox', { name: 'Session profile' });
+  await expect(history).toHaveValue('all');
+  await expect(history.getByRole('option', { name: 'Studio Primary · 100% left (5 h)' })).toBeAttached();
+});
+
 test('usage refresh leaves navigation and the all-accounts skill inventory usable', async ({ page }) => {
   const snapshot = fixture();
   const now = Date.now();
@@ -46,7 +89,7 @@ test('usage refresh leaves navigation and the all-accounts skill inventory usabl
   await nav.getByRole('button', { name: 'Usage', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Refreshing…' })).toBeDisabled();
   await expect(page.getByRole('combobox', { name: 'Usage account' })).toHaveValue('all');
-  await expect(page.getByText('Studio Primary · 80% left')).toBeVisible();
+  await expect(page.getByText('Studio Primary · 80% left', { exact: true })).toBeVisible();
   await expect(page.getByRole('progressbar', { name: 'Product Engineering · 5 h' })).toHaveAttribute('aria-valuenow', '50');
   await expect(page.getByRole('heading', { name: 'Upcoming resets' })).toBeVisible();
   await nav.getByRole('button', { name: 'Skills', exact: true }).click();

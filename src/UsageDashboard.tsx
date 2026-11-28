@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { accountOption } from './AccountUsage';
 import { ChartNoAxesCombined, Clock3, Terminal } from 'lucide-react';
 import { formatDate, relative, type Profile, type UsageWindow } from './model';
 
@@ -48,7 +49,7 @@ export function UsageDashboard({ profiles, t, language, onLaunch }: {
     <div className="toolbar">
       <label className="select-wrap"><select aria-label={t('Usage account', 'Konto w limitach')} value={scope} onChange={(e) => setAccount(e.target.value)}>
         <option value="all">{t('All accounts', 'Wszystkie konta')}</option>
-        {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        {profiles.map((p) => <option key={p.id} value={p.id}>{accountOption(p.name, p, t, language)}</option>)}
       </select></label>
       <label className="select-wrap"><select aria-label={t('Limit window', 'Okno limitu')} value={selectedType} onChange={(e) => setWindowType(e.target.value)}>
         <option value="all">{t('All limit windows', 'Wszystkie okna limitu')}</option>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { accountOption } from './AccountUsage';
 import { ArrowDownUp, ArrowUpRight, CircleAlert, Folder, MessageSquare, RefreshCw, Search, Star, Terminal, Trash2 } from 'lucide-react';
 import { errors, formatDate, relative, type Payload, type Profile, type Session } from './model';
 
@@ -127,7 +128,7 @@ export function Sessions({ profiles, profileId, chooseProfile, cli, busy, send, 
         chooseProfile(event.target.value);
       }}>
         <option value="all">{t('Shared history', 'Wspólna historia')}</option>
-        {profiles.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+        {profiles.map((item) => <option value={item.id} key={item.id}>{accountOption(item.name, item, t, language)}</option>)}
       </select></label>
       <button className="btn" disabled={!profileId || !cli || busy || current.phase === 'loading'} onClick={() => void load()}>
         <RefreshCw size={15} className={refreshing ? 'spin' : ''}/>{t('Refresh sessions', 'Odśwież sesje')}

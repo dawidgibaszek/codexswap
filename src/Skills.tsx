@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Blocks, Download, FolderOpen, RefreshCw, Search } from 'lucide-react';
-import type { Payload, Profile } from './model';
+import { accountOption } from './AccountUsage';
+import type { Payload, Profile, StandardReading } from './model';
 
 type Props = {
   profiles: Profile[];
@@ -10,20 +11,27 @@ type Props = {
 
 const standard = 'standard';
 
-export function Skills({ profiles, t, send }: Props) {
+export function Skills({ profiles, standardUsage, t, language, send }: Props & {
+  standardUsage: StandardReading | null;
+  language: string;
+}) {
   const [target, setTarget] = useState(standard);
   const [inventoryRevision, setInventoryRevision] = useState(0);
   const destination = profiles.some((profile) => profile.id === target) ? target : standard;
+  const options = <>
+    <option value={standard}>{accountOption(t('Standard Codex', 'Standardowy Codex'), standardUsage, t, language)}</option>
+    {profiles.map((profile) => <option key={profile.id} value={profile.id}>{accountOption(profile.name, profile, t, language)}</option>)}
+  </>;
   return <div className="skill-grid">
-    <SkillInventory t={t} send={send} profiles={profiles} revision={inventoryRevision}/>
-    <SkillImport t={t} send={send} profiles={profiles} destination={destination}
+    <SkillInventory t={t} send={send} profiles={profiles} revision={inventoryRevision} options={options}/>
+    <SkillImport t={t} send={send} destination={destination} options={options}
       chooseDestination={setTarget} onImport={() => setInventoryRevision((revision) => revision + 1)}/>
   </div>;
 }
 
 type SkillFolder = { id?: string; name: string | null; items: string[] | null };
 
-function SkillInventory({ profiles, t, send, revision }: Props & { revision: number }) {
+function SkillInventory({ profiles, t, send, revision, options }: Props & { revision: number; options: React.ReactNode }) {
   const [scope, setScope] = useState('all');
   const [query, setQuery] = useState('');
   const [folders, setFolders] = useState<SkillFolder[] | null>(null);
@@ -58,8 +66,7 @@ function SkillInventory({ profiles, t, send, revision }: Props & { revision: num
       <label className="select-wrap"><select aria-label={t('Skills account', 'Konto skilli')} value={currentScope}
         onChange={(event) => setScope(event.target.value)}>
         <option value="all">{t('All accounts', 'Wszystkie konta')}</option>
-        <option value={standard}>{t('Standard Codex', 'Standardowy Codex')}</option>
-        {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+        {options}
       </select></label>
       <label className="field-search"><Search size={15}/><input aria-label={t('Search skills', 'Szukaj skilli')}
         placeholder={t('Search skills…', 'Szukaj skilli…')} value={query} onChange={(event) => setQuery(event.target.value)}/></label>
@@ -75,8 +82,9 @@ function SkillInventory({ profiles, t, send, revision }: Props & { revision: num
   </section>;
 }
 
-function SkillImport({ destination, chooseDestination, profiles, onImport, t, send }: Props & {
+function SkillImport({ destination, chooseDestination, options, onImport, t, send }: Pick<Props, 't' | 'send'> & {
   destination: string;
+  options: React.ReactNode;
   chooseDestination: (id: string) => void;
   onImport: () => void;
 }) {
@@ -118,8 +126,7 @@ function SkillImport({ destination, chooseDestination, profiles, onImport, t, se
           setBatch(null);
           chooseDestination(event.target.value);
         }}>
-          <option value={standard}>{t('Standard Codex', 'Standardowy Codex')}</option>
-          {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+          {options}
         </select>
       </label>
       <form className="skill-link-form" onSubmit={(event) => { event.preventDefault(); void install(); }}>

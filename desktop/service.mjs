@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { importRepositorySkill, importRepositorySkills, importSkill, listSkills } from './skills.mjs';
@@ -7,14 +8,14 @@ import { allowedLoginUrl, identifier, plainPath, profileHome, scanProcesses } fr
 import * as cli from './adapters/cli.mjs';
 import * as ide from './adapters/ide.mjs';
 import * as desktop from './adapters/desktop.mjs';
-import { AppServer, accountKey, accountView, limitEvidence, usageState, windowsView, sessionView, workspaceId } from './protocol.mjs';
+import { AppServer, accountKey, accountView, limitEvidence, resetCreditCount, usageState, windowsView, sessionView, workspaceId } from './protocol.mjs';
 import { forkSession, readSessionMessages } from './session-transfer.mjs';
 import { validSetting } from './store.mjs';
 import { recentSessionUsage } from './session-usage.mjs';
 import { Chat } from './chat.mjs';
 
 const adapters = { cli, ide, desktop };
-const sessionWriters = new Set(['login', 'remove', 'deleteSession', 'shareSession', 'closeCodexClients']);
+const readConflicts = new Set(['login', 'remove', 'deleteSession', 'shareSession', 'closeCodexClients', 'redeemReset']);
 const deviceVerificationUrl = 'https://auth.openai.com/codex/device';
 const refreshErrors = new Set(['PROFILE_CONFIG_UNSUPPORTED', 'PROFILE_CONFIG_SYNTAX', 'PROFILE_CONFIG_ISOLATION', 'PROFILE_CONFIG_TOO_LARGE',
   'UNEXPECTED_PROFILE_FILE', 'UNSAFE_PATH', 'ACCOUNT_MISMATCH',
@@ -38,7 +39,7 @@ async function readUsage(server, expected) {
   if (!expected || accountKey(account) !== expected || (usage?.accountId != null && usage.accountId !== workspaceId(account))) {
     throw new Error('USAGE_OWNER_MISMATCH');
   }
-  return { windows: windowsView(usage), evidence: limitEvidence(usage), updated: Date.now() };
+  return { windows: windowsView(usage), evidence: limitEvidence(usage), resetCredits: resetCreditCount(usage), updated: Date.now() };
 }
 
 export class Manager extends EventEmitter {
@@ -77,12 +78,14 @@ export class Manager extends EventEmitter {
       const { detected = null, version = null, supported = false, extension = null } = this.clients[key] ?? {};
       return { key, detected, version, supported, extension, running: this.running[key] ?? null };
     });
-    const profiles = this.store.profiles.map((profile) => ({ ...profile, running: !!this.store.pid(profile.id) }));
+    const profiles = this.store.profiles.map((profile) => ({ ...profile, running: !!this.store.pid(profile.id),
+      resetPending: profile.auth === 'signedIn' && !!this.store.resetAttempt(this.store.identity(profile.id)) }));
     let standardUsage = this.standardUsage;
     if (standardUsage?.identity) {
       const { identity, evidence, ...reading } = standardUsage;
       const match = profiles.find((profile) => this.store.identity(profile.id) === identity);
       standardUsage = { ...reading, profileId: match?.id ?? null, blockedScopes: evidence.blockedScopes,
+        resetPending: !!this.store.resetAttempt(identity),
         state: usageState(reading.windows, reading.updated, Date.now(), evidence) };
     }
     return { profiles, clients, settings: this.store.settings, selected: this.store.selected, cliProfile: this.store.cliProfile,
@@ -95,12 +98,12 @@ export class Manager extends EventEmitter {
 
   async exclusive(kind, callback) {
     if (this.busy) throw new Error('BUSY');
-    const writesSessions = sessionWriters.has(kind);
-    if (writesSessions) this.readRevision++;
+    const interruptsReads = readConflicts.has(kind);
+    if (interruptsReads) this.readRevision++;
     this.busy = kind;
     this.change();
     try {
-      if (writesSessions && this.backgroundServers.size) {
+      if (interruptsReads && this.backgroundServers.size) {
         await Promise.all([...this.backgroundServers].map((server) => server.close()));
       }
       return await callback();
@@ -452,7 +455,7 @@ export class Manager extends EventEmitter {
   }
 
   startRefresh(id, automatic = false, includeStandard = !id) {
-    if (sessionWriters.has(this.busy)) return { updated: 0, errors: 0 };
+    if (readConflicts.has(this.busy)) return { updated: 0, errors: 0 };
     const scope = JSON.stringify([id ?? null, includeStandard]);
     if (this.usageRefresh) {
       if (this.usageRefreshScope === scope) return this.usageRefresh;
@@ -491,10 +494,8 @@ export class Manager extends EventEmitter {
           if (!active() || await this.checkLogin(server, profile, false, active) !== 'signedIn') return;
           const reading = await readUsage(server, this.store.identity(profile));
           if (!active()) return;
-          const notice = this.store.usage(profile, reading.windows, reading.updated, reading.evidence);
+          this.saveUsage(profile, reading);
           updated++;
-          const setting = { limitNear: 'noticeNear', limitReached: 'noticeReached', limitRenewed: 'noticeReset' }[notice];
-          if (setting && this.store.readSetting(setting)) this.deliverNotice(notice, profile);
         }, true, { current: active });
         if (active()) this.retries.set(profile, { until: Date.now() + 60000, failures: 0 });
       } catch (error) {
@@ -516,8 +517,78 @@ export class Manager extends EventEmitter {
     return { updated, errors };
   }
 
+  saveUsage(id, reading) {
+    const notice = this.store.usage(id, reading.windows, reading.updated, reading.evidence, reading.resetCredits);
+    const setting = { limitNear: 'noticeNear', limitReached: 'noticeReached', limitRenewed: 'noticeReset' }[notice];
+    if (setting && this.store.readSetting(setting)) this.deliverNotice(notice, id);
+  }
+
+  async redeemReset(id) {
+    void this.bin;
+    const standard = id === 'standard';
+    const target = standard ? this.standardUsage : this.store.profile(id);
+    const identity = standard ? target?.identity : this.store.identity(id);
+    if (target?.auth !== 'signedIn' || !identity) throw new Error('LOGIN_REQUIRED');
+    const pending = this.store.resetAttempt(identity);
+    if (!await this.system.confirmResetCredit(target, !!pending)) return false;
+
+    const apply = (reading) => {
+      for (const profile of this.store.profiles) {
+        if (profile.auth === 'signedIn' && this.store.identity(profile.id) === identity) this.saveUsage(profile.id, reading);
+      }
+      if (this.standardUsage?.identity === identity) this.standardUsage = { ...this.standardUsage, ...reading };
+    };
+    const markStale = (code) => {
+      for (const profile of this.store.profiles) {
+        if (this.store.identity(profile.id) === identity) {
+          this.store.clearUsage(profile.id);
+          this.store.error(profile.id, code);
+        }
+      }
+      if (this.standardUsage?.identity === identity) {
+        this.standardUsage = { ...this.standardUsage, windows: [], evidence: {}, resetCredits: null, updated: 0 };
+      }
+    };
+    const redeem = async (server) => {
+      // The backend can change the balance. Verify the workspace and re-read it before redeeming.
+      const before = await readUsage(server, identity).catch((error) => {
+        if (error.message === 'USAGE_OWNER_MISMATCH') markStale(error.message);
+        throw error;
+      });
+      if (!pending && !(before.resetCredits > 0)) {
+        apply(before);
+        return { outcome: before.resetCredits === 0 ? 'noCredit' : 'unknownBalance', refreshed: true };
+      }
+      const idempotencyKey = pending ?? randomUUID();
+      this.store.saveResetAttempt(identity, idempotencyKey);
+      let outcome;
+      try {
+        ({ outcome } = await server.request('account/rateLimitResetCredit/consume', { idempotencyKey }));
+        if (!['reset', 'alreadyRedeemed', 'nothingToReset', 'noCredit'].includes(outcome)) throw new Error();
+      } catch {
+        markStale('RESET_RESULT_UNKNOWN');
+        throw new Error('RESET_RESULT_UNKNOWN');
+      }
+      this.store.saveResetAttempt(identity, null);
+      if (['reset', 'alreadyRedeemed'].includes(outcome)) this.store.log('resetCreditUsed');
+      try {
+        apply(await readUsage(server, identity));
+        return { outcome, refreshed: true };
+      } catch (error) {
+        markStale(refreshError(error));
+        return { outcome, refreshed: false };
+      }
+    };
+    if (!standard) return this.rpc(id, redeem, true, { requiredWorkspace: target.workspaceId || undefined });
+    const home = await cli.sharedCliHome(this.root, false);
+    return this.withServer(home, async (server) => {
+      await cli.sharedStoreConfig(server, home, false);
+      return redeem(server);
+    }, { shared: true, useConfiguredStore: true });
+  }
+
   readSessions(id, more) {
-    if (sessionWriters.has(this.busy)) return this.cachedSessions(id);
+    if (readConflicts.has(this.busy)) return this.cachedSessions(id);
     const revision = this.readRevision;
     const key = JSON.stringify([id, more, revision]);
     if (this.historyReads.has(key)) return this.historyReads.get(key);
@@ -899,6 +970,7 @@ export class Manager extends EventEmitter {
       ? { folder, items: await listSkills(await plainPath(folder, true), true) } : null;
     if (action === 'listRepositorySkills') return repositorySkills(this.store.readSetting('skillsRepository'));
     const actions = {
+      redeemReset: () => this.redeemReset(id),
       chooseSkillsRepository: async () => {
         const folder = await this.system.chooseDirectory();
         if (!folder) return null;

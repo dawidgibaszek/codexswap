@@ -7,12 +7,15 @@ export type Profile = {
   id: string; name: string; avatar: string; color: string; email: string | null; plan: string | null; workspaceId?: string | null;
   auth: 'unknown' | 'signedOut' | 'signedIn' | 'reauth'; windows: UsageWindow[]; state: LimitState;
   checked: number | null; updated: number | null; created: number; running: boolean; error: string | null; blockedScopes?: string[];
+  resetCredits?: number | null; resetPending?: boolean;
 };
 export type UsageWindow = { key: string; used: number; minutes: number | null; reset: number | null; scope?: string };
-type StandardUsage = { status: 'error'; error: string } | { status: 'signedOut' } | {
+export type StandardReading = {
   status: 'ready'; email: string | null; plan: string | null; workspaceId: string; profileId: string | null;
   updated: number; windows: UsageWindow[]; state: LimitState; blockedScopes: string[];
+  resetCredits?: number | null; resetPending?: boolean;
 };
+type StandardUsage = { status: 'error'; error: string } | { status: 'signedOut' } | StandardReading;
 export type Client = { key: ClientKey; detected: boolean | null; running: boolean | null; version: string | null; extension: string | null; supported: boolean };
 export type Session = { id: string; source?: string; name?: string; cwd: string; updatedAt: number; status: string; favorite: boolean; canResume: boolean };
 export type ChatMessage = { id: string; role: 'user' | 'assistant'; text: string };
@@ -91,6 +94,7 @@ export const eventNames: Record<string, [string, string]> = {
   clientDetected: ['Client detected', 'Wykryto klienta'], clientLost: ['Client disconnected', 'Utracono integrację'],
   limitReached: ['Usage limit reached', 'Osiągnięto limit'], limitNear: ['Approaching usage limit', 'Zbliża się limit'],
   limitRenewed: ['Usage capacity renewed', 'Odnowiono limit'], authRequired: ['Sign-in required', 'Wymagane logowanie'],
+  resetCreditUsed: ['Manual limit reset used', 'Wykorzystano ręczny reset limitu'],
   synced: ['Usage synchronized', 'Zsynchronizowano limity'], syncFailed: ['Usage sync had errors', 'Błędy synchronizacji limitów'],
   profileSelected: ['Active profile changed', 'Zmieniono aktywny profil'], profileAdded: ['Profile added', 'Dodano profil'],
   profileRemoved: ['Profile removed', 'Usunięto profil'], profileEdited: ['Profile updated', 'Zmieniono profil'],
@@ -152,6 +156,7 @@ export const errors: Record<string, [string, string]> = {
   PROFILE_CONFIG_ISOLATION: ['Config changes the managed account’s credential store, service endpoint, or storage paths.', 'Konfiguracja zmienia magazyn poświadczeń, adres usługi lub lokalizację danych zarządzanego konta.'],
   PROFILE_CONFIG_TOO_LARGE: ['The profile’s config.toml exceeds 2 MiB.', 'Plik config.toml profilu przekracza 2 MiB.'],
   USAGE_OWNER_MISMATCH: ['Usage belongs to a different account or workspace.', 'Odczyt dotyczy innego konta lub obszaru roboczego.'],
+  RESET_RESULT_UNKNOWN: ['Codex did not confirm the result. Use Check result to retry the same request.', 'Codex nie potwierdził wyniku. Użyj przycisku Sprawdź wynik, aby ponowić to samo żądanie.'],
   USAGE_UNAVAILABLE: ['Unable to read usage. Retry the refresh.', 'Nie udało się odczytać limitów. Ponów odświeżenie.'],
   UNSAFE_PATH: ['The selected path could not be verified.', 'Nie udało się zweryfikować ścieżki.'],
   OPEN_FAILED: ['The system could not open this item.', 'System nie mógł otworzyć tego elementu.'],

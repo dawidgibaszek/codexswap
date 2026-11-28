@@ -1,5 +1,11 @@
 # Dziennik zmian
 
+## 0.1.28 · 28 listopada 2026
+
+- Konta, Limity i Przegląd pokazują liczbę dostępnych ręcznych resetów. Przycisk **Wykorzystaj reset** prosi o potwierdzenie wybranego konta i po wykonaniu odświeża limity.
+- Gdy Codex nie potwierdzi wyniku, **Sprawdź wynik** ponawia to samo żądanie.
+- Listy wyboru kont pokazują, ile limitu pozostało w głównych oknach, oraz oznaczają odczyty nieaktualne i niedostępne.
+
 ## 0.1.27 · 28 listopada 2026
 
 - CodexSwap przekazuje interpretację ustawień `config.toml` zainstalowanemu Codexowi. Nowe sekcje zapisywane przez Codexa, w tym `[notice]`, mogą być wczytywane bez aktualizacji listy kluczy w CodexSwap.
