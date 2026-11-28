@@ -163,11 +163,14 @@ test('Windows CLI preferences allow refresh and extra profile settings produce a
   assert.deepEqual(await manager.refresh(id), { updated: 1, errors: 0 });
   const project = '[projects.' + JSON.stringify(path.join(root, 'example project')) + ']\n';
   const modelNotice = '[tui.model_availability_nux]\n"fixture-model" = ';
+  const appTool = '[apps.connector_0123456789abcdef0123456789abcdef.tools."github.create_pull_request"]\n';
   for (const config of ['[windows]\nsandbox="custom"', '[tui]\nscreen_reader_detection_done="true"',
     modelNotice + '"wrong"', modelNotice + '-1', modelNotice + '1.5', modelNotice + '4294967296',
     project + 'trust_level="custom"', project + 'trust_level="trusted"\nextra=true',
     '[projects.relative]\ntrust_level="trusted"',
-    '[windows]\nsandbox="elevated"\n[tui.extra]\nx=1', 'chatgpt_base_url="https://example.invalid"', '[tui']) {
+    '[windows]\nsandbox="elevated"\n[tui.extra]\nx=1', 'chatgpt_base_url="https://example.invalid"', '[tui',
+    appTool + 'approval_mode="invalid"', appTool + 'approval_mode="approve"\nenabled=true',
+    '[apps._default]\ndefault_tools_approval_mode="approve"']) {
     await writeFile(file, config);
     assert.deepEqual(await manager.refresh(id), { updated: 0, errors: 1 });
     assert.equal(store.profile(id).error, 'PROFILE_CONFIG_UNSUPPORTED');
@@ -176,7 +179,7 @@ test('Windows CLI preferences allow refresh and extra profile settings produce a
   assert.equal(calls, 3);
   await writeFile(file, '# Written by Codex\nwindows.sandbox = "elevated"\ncli_auth_credentials_store = "keyring"\n'
     + project + 'trust_level="trusted"\n[projects.' + JSON.stringify(path.join(root, 'other project')) + ']\ntrust_level="untrusted"\n'
-    + modelNotice + '3\n');
+    + modelNotice + '3\n' + appTool + 'approval_mode="approve"\n');
   assert.deepEqual(await manager.refresh(id), { updated: 1, errors: 0 });
   assert.equal(store.profile(id).error, null);
 });

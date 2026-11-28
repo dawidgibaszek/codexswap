@@ -17,6 +17,14 @@ export const safeString = (value, max = 200) =>
   typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value);
 const isTable = (value) => value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date);
 
+function isAppToolApprovalConfig(apps) {
+  return isTable(apps) && Object.entries(apps).every(([id, app]) =>
+    id && id !== '_default' && safeString(id) && isTable(app) && Object.keys(app).length === 1
+    && isTable(app.tools) && Object.entries(app.tools).every(([name, tool]) =>
+      name && safeString(name) && isTable(tool) && Object.keys(tool).length === 1
+      && ['auto', 'prompt', 'writes', 'approve'].includes(tool.approval_mode)));
+}
+
 export async function plainPath(file, directory = false) {
   if (!path.isAbsolute(file) || file.startsWith('\\\\')) throw new Error('UNSAFE_PATH');
   const stat = await lstat(file);
@@ -65,6 +73,7 @@ async function checkProfileConfig(file) {
           ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(table)) continue;
       if (section === 'model_reasoning_summary' && ['auto', 'concise', 'detailed', 'none'].includes(table)) continue;
       if (section === 'model_verbosity' && ['low', 'medium', 'high'].includes(table)) continue;
+      if (section === 'apps' && isAppToolApprovalConfig(table)) continue;
       if (section === 'projects' && isTable(table) && Object.entries(table).every(([directory, project]) =>
         safeString(directory, 32767) && path.isAbsolute(directory) && isTable(project)
         && Object.keys(project).length === 1 && ['trusted', 'untrusted'].includes(project.trust_level))) continue;

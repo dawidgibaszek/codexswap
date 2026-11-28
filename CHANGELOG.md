@@ -1,5 +1,9 @@
 # Dziennik zmian
 
+## 0.1.26 · 28 listopada 2026
+
+- Naprawiono błąd konfiguracji profilu, gdy Codex zapisze tryb zatwierdzania pojedynczego narzędzia połączonej aplikacji, np. GitHuba.
+
 ## 0.1.25 · 28 listopada 2026
 
 - Odświeżanie limitów i sesji działa w tle. Wspólna historia pokazuje wyniki z kolejnych kont, gdy tylko są dostępne.
