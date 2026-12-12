@@ -83,17 +83,26 @@ async function checkProfileConfig(home) {
 }
 
 export async function executable(name, candidates) {
-  for (const candidate of [...candidates, ...(process.env.PATH || '').split(path.delimiter)
+  for await (const bin of executables(name, candidates)) return bin;
+  return null;
+}
+
+export async function* executables(name, candidates, searchPath = process.env.PATH || '') {
+  const seen = new Set();
+  for (const candidate of [...candidates, ...searchPath.split(path.delimiter)
     .filter((dir) => path.isAbsolute(dir)).map((dir) => path.join(dir, name))]) {
     if (!candidate) continue;
     try {
       const target = await realpath(candidate);
       if (windows && path.extname(target).toLowerCase() !== '.exe') continue;
+      const key = windows ? target.toLowerCase() : target;
+      if (seen.has(key)) continue;
       await access(target, constants.X_OK);
-      if ((await lstat(target)).isFile()) return target;
+      if (!(await lstat(target)).isFile()) continue;
+      seen.add(key);
+      yield target;
     } catch { /* Continue with the next installation location. */ }
   }
-  return null;
 }
 
 export function codexEnvironment(home) {

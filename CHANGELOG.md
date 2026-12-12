@@ -1,5 +1,9 @@
 # Dziennik zmian
 
+## 0.1.29 · 12 grudnia 2026
+
+- CodexSwap wybiera najnowszą wykrytą wersję Codex CLI. Ponownie sprawdza instalacje przy otwieraniu czatu, konsoli lub lokalnej historii.
+
 ## 0.1.28 · 28 listopada 2026
 
 - Konta, Limity i Przegląd pokazują liczbę dostępnych ręcznych resetów. Przycisk **Wykorzystaj reset** prosi o potwierdzenie wybranego konta i po wykonaniu odświeża limity.

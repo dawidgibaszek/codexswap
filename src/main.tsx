@@ -792,7 +792,7 @@ function App() {
           <dl><dt>{t('Installation', 'Instalacja')}</dt><dd>{c.detected ? t('Detected', 'Wykryto') : t('Unavailable', 'Niedostępne')}</dd>
             <dt>{t('Version', 'Wersja')}</dt><dd>{c.version || '—'}</dd><dt>{t('Extension', 'Rozszerzenie')}</dt><dd>{c.extension || '—'}</dd>
             <dt>{t('Active account', 'Aktywne konto')}</dt><dd>{c.key === 'cli' && activeCli.length ? activeCli.map((p) => p.name).join(', ') : t('Unconfirmed', 'Niepotwierdzone')}</dd></dl>
-          <p>{c.key === 'cli' ? t('Managed sign-in and usage require Codex CLI 0.172.0.', 'Zarządzane logowanie i limity wymagają Codex CLI 0.172.0.')
+          <p>{c.key === 'cli' ? t('CodexSwap uses the newest Codex CLI it finds.', 'CodexSwap używa najnowszej wykrytej wersji Codex CLI.')
             : t('Use the account menu in the official client to change sign-in. Usage and active accounts are unavailable here.', 'Użyj menu konta w oficjalnym kliencie, aby się zalogować. Limity i aktywne konto są tutaj niedostępne.')}</p>
         </>;
       })()}</div><div className="modal-actions"><button className="btn" disabled={!!busy} onClick={() => void send('scan')}><RefreshCw size={15}/>{t('Rescan', 'Sprawdź ponownie')}</button></div></Modal>}
@@ -816,7 +816,7 @@ function ProfileForm({ profile, cli, t, close, send }: { profile?: Profile; cli:
     {created ? <>
       <div className="wizard-check"><Check size={23}/></div><h3>{t('Profile created', 'Utworzono profil')}</h3>
       <p>{t('Continue in your browser to sign in to ChatGPT with the official OpenAI flow.', 'Przejdź do przeglądarki, aby zalogować się do ChatGPT oficjalną metodą OpenAI.')}</p>
-      {!cli && <p className="muted">{t('Install Codex CLI 0.172.0 and scan integrations to enable sign-in.', 'Zainstaluj Codex CLI 0.172.0 i przeskanuj integracje, aby włączyć logowanie.')}</p>}
+      {!cli && <p className="muted">{t('Install Codex CLI and scan integrations to enable sign-in.', 'Zainstaluj Codex CLI i sprawdź integracje, aby włączyć logowanie.')}</p>}
       <div className="modal-actions"><button className="btn" onClick={close}>{t('Done for now', 'Zakończ na razie')}</button>
         <button className="btn primary" disabled={!cli} onClick={() => { close(); void send('login', { id: created }); }}>{t('Sign in with OpenAI', 'Zaloguj przez OpenAI')}<ExternalLink size={14}/></button></div>
     </> : <form onSubmit={async (event) => {

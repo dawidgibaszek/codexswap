@@ -121,7 +121,7 @@ export const errors: Record<string, [string, string]> = {
   SKILL_TOO_LARGE: ['The skill or its repository exceeds the import limits.', 'Skill lub jego repozytorium przekracza limity importu.'],
   BUSY: ['Another operation is in progress.', 'Trwa inna operacja.'],
   INVALID_INPUT: ['Check the entered values and try again.', 'Sprawdź wprowadzone wartości i spróbuj ponownie.'],
-  CLI_UNSUPPORTED: ['This operation requires Codex CLI 0.172.0.', 'Ta operacja wymaga Codex CLI 0.172.0.'],
+  CLI_UNSUPPORTED: ['This operation requires a working Codex CLI installation on Windows.', 'Ta operacja wymaga działającej instalacji Codex CLI w systemie Windows.'],
   SESSION_DELETE_ACTIVE: ['Close the active Codex session before deleting it.', 'Zamknij aktywną sesję Codexa, aby ją usunąć.'],
   SESSION_ACTIVE: ['Close the running CLI window or wait for the active session to finish.', 'Zamknij otwartą konsolę CLI albo poczekaj na zakończenie aktywnej sesji.'],
   SESSION_CONTEXT_EMPTY: ['This session has no saved text messages to share.', 'W tej sesji brakuje zapisanych wiadomości tekstowych do przekazania.'],

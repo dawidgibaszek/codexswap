@@ -44,6 +44,7 @@ async function readUsage(server, expected) {
 
 export class Manager extends EventEmitter {
   clients = {};
+  detectCli = cli.detect;
   running = {};
   lastScan = null;
   lastSync = null;
@@ -115,7 +116,8 @@ export class Manager extends EventEmitter {
   async scan() {
     const previous = this.clients;
     const [running, entries] = await Promise.all([scanProcesses(),
-      Promise.all(Object.entries(adapters).map(async ([key, adapter]) => [key, await adapter.detect()]))]);
+      Promise.all(Object.entries(adapters).map(async ([key, adapter]) => [key,
+        await (key === 'cli' ? this.detectCli() : adapter.detect())]))]);
     this.clients = Object.fromEntries(entries);
     this.running = running;
     this.lastScan = Date.now();
@@ -129,6 +131,13 @@ export class Manager extends EventEmitter {
   get bin() {
     if (!this.clients.cli?.supported) throw new Error('CLI_UNSUPPORTED');
     return this.clients.cli.bin;
+  }
+
+  async resolveCliForLaunch() {
+    // The Windows installer can retarget its launcher while the manager is running.
+    this.clients.cli = await this.detectCli();
+    if (!this.clients.cli.detected) throw new Error('CLIENT_MISSING');
+    return this.bin;
   }
 
   async rpc(id, callback, allowRunning = false, options) {
@@ -748,6 +757,7 @@ export class Manager extends EventEmitter {
     const copied = id !== destination;
     let openId = session.id;
     if (copied) {
+      if (client === 'cli' || client === 'chat') await this.resolveCliForLaunch();
       const messages = id === 'desktop'
         ? await this.withDesktopHistory(source.owner, (server) => readSessionMessages(server, thread))
         : await this.rpc(id, async (server) => {
@@ -806,11 +816,11 @@ export class Manager extends EventEmitter {
       if (item.status === 'active') throw new Error('SESSION_ACTIVE');
       ({ cwd: project, name: title } = item);
     }
-    const bin = this.bin;
     if (!project) project = await this.system.chooseDirectory();
     if (!project) return false;
     project = await plainPath(await realpath(project), true);
     const home = await profileHome(this.root, profile);
+    const bin = await this.resolveCliForLaunch();
     const server = new AppServer(bin, home, { requiredWorkspace: account.workspaceId || undefined });
     this.servers.add(server);
     server.once('closed', () => this.servers.delete(server));
@@ -856,11 +866,12 @@ export class Manager extends EventEmitter {
 
   async openClient(key, id, thread) {
     if (!Object.hasOwn(adapters, key)) throw new Error('INVALID_INPUT');
-    const item = this.clients[key];
-    if (!item?.detected) throw new Error('CLIENT_MISSING');
-    if (key !== 'cli') return adapters[key].open(item.bin ?? item.appId);
+    if (key !== 'cli') {
+      const item = this.clients[key];
+      if (!item?.detected) throw new Error('CLIENT_MISSING');
+      return adapters[key].open(item.bin ?? item.appId);
+    }
     const profile = id ?? this.store.cliProfile;
-    void this.bin;
     this.store.profile(profile);
     if (thread !== undefined && this.store.pid(profile)) throw new Error('SESSION_ACTIVE');
     let cwd, resumeId;
@@ -877,8 +888,8 @@ export class Manager extends EventEmitter {
 
   async openCliSession(profile, cwd, resumeId) {
     if (this.findChat(profile)) throw new Error('CHAT_OPEN');
-    const bin = this.bin;
     const project = await plainPath(await realpath(cwd), true);
+    const bin = await this.resolveCliForLaunch();
     await this.rpc(profile, async (server) => {
       if (await this.checkLogin(server, profile) !== 'signedIn') throw new Error('LOGIN_REQUIRED');
     }, !resumeId);
@@ -1032,7 +1043,7 @@ export class Manager extends EventEmitter {
       openProfileIde: () => this.openProfileIde(id),
       closeCodexClients: () => this.closeCodexClients(),
       openLocalHistory: async () => {
-        await adapters.cli.openLocalHistory(this.bin);
+        await adapters.cli.openLocalHistory(await this.resolveCliForLaunch());
         return true;
       },
       deleteSession: () => this.deleteSession(id, thread),

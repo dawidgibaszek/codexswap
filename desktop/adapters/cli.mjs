@@ -1,20 +1,52 @@
 import { homedir } from 'node:os';
-import { lstat, mkdir } from 'node:fs/promises';
+import { access, lstat, mkdir } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
-import { codexEnvironment, codexOptions, executable, launchConsole, local, plainPath, runFile, uuid, windows } from '../platform.mjs';
+import semver from 'semver';
+import { codexEnvironment, codexOptions, executables, launchConsole, local, plainPath, runFile, uuid, windows } from '../platform.mjs';
 
-export async function detect() {
-  const bin = await executable(windows ? 'codex.exe' : 'codex', [
-    local && path.join(local, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe'),
-  ]);
-  if (!bin) return { detected: false };
+async function npmCodex(prefix) {
+  const arch = process.arch;
+  if (arch !== 'x64' && arch !== 'arm64') return [];
+  const pkg = path.join(prefix, 'node_modules', '@openai', 'codex');
+  const entry = path.join(pkg, 'bin', 'codex.js');
+  try { await access(entry); } catch { return []; }
+  const target = arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
+  let platformPackage = pkg;
+  try { platformPackage = path.dirname(createRequire(entry).resolve(`@openai/codex-win32-${arch}/package.json`)); }
+  catch { /* Older npm installations ship the binary in the main package. */ }
+  return [path.join(platformPackage, 'vendor', target, 'bin', 'codex.exe'),
+    path.join(platformPackage, 'vendor', target, 'codex', 'codex.exe')];
+}
+
+async function cliVersion(bin) {
   try {
-    const { stdout } = await runFile(bin, ['--version'], { timeout: 5000, windowsHide: true, env: codexEnvironment(homedir()) });
-    const version = stdout.match(/\bcodex-cli (\d+\.\d+\.\d+(?:[-+][\w.-]+)?)/)?.[1];
-    return { detected: true, version, supported: windows && version === '0.172.0', bin };
+    const { stdout } = await runFile(bin, ['--version'], {
+      timeout: 5000, maxBuffer: 16384, windowsHide: true, env: codexEnvironment(homedir()),
+    });
+    const version = stdout.match(/^codex-cli (\S+)\s*$/m)?.[1];
+    return semver.valid(version) ? version : undefined;
   } catch {
-    return { detected: true, supported: false, bin };
+    return undefined;
   }
+}
+
+export async function detect({ localAppData = local, appData = process.env.APPDATA, searchPath = process.env.PATH || '' } = {}) {
+  const candidates = [];
+  if (windows) {
+    if (localAppData) candidates.push(path.join(localAppData, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe'));
+    const prefixes = new Set([appData && path.join(appData, 'npm'), ...searchPath.split(path.delimiter)]
+      .filter((dir) => dir && path.isAbsolute(dir)));
+    candidates.push(...(await Promise.all([...prefixes].map(npmCodex))).flat());
+  }
+  const bins = await Array.fromAsync(executables(windows ? 'codex.exe' : 'codex', candidates, searchPath));
+  if (!bins.length) return { detected: false };
+  const versions = await Promise.all(bins.map(cliVersion));
+  let newest = null;
+  for (const [index, version] of versions.entries()) {
+    if (version && (!newest || semver.gt(version, newest.version))) newest = { bin: bins[index], version };
+  }
+  return { detected: true, supported: windows && !!newest, ...(newest ?? { bin: bins[0] }) };
 }
 
 export async function open(bin, home, cwd, sessionId) {

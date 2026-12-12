@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
-import { access, mkdtemp, mkdir, readFile, writeFile, symlink, rm, realpath, utimes } from 'node:fs/promises';
+import { access, copyFile, mkdtemp, mkdir, readFile, writeFile, symlink, rm, realpath, utimes } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -782,7 +782,9 @@ test('local Codex lists the most recently updated sessions in the correct profil
     await manager.run('chatClose', { id: chat.id });
     await manager.run('chatClose', { id: secondChat.id });
     manager.system.chooseDirectory = async () => root;
+    manager.clients.cli = { ...installed, bin: path.join(root, 'removed', 'codex.exe') };
     const freshChat = await manager.run('chatOpen', { id });
+    assert.equal(manager.bin, installed.bin);
     assert.match(freshChat.thread, uuid);
     assert.deepEqual(freshChat.messages, []);
     await manager.run('chatClose', { id: freshChat.id });
@@ -957,7 +959,7 @@ test('Windows command-line argument quoting preserves quotes and trailing backsl
   assert.throws(() => windowsArgument('bad\0arg'), /INVALID_INPUT/);
 });
 
-test('new and resumed Windows consoles receive the chosen private home and arguments', async (t) => {
+test('Windows consoles use the newest installed CLI and the chosen private home and arguments', async (t) => {
   if (process.platform !== 'win32') return t.skip('Windows console integration');
   const compiler = path.join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe');
   if (!await access(compiler).then(() => true, () => false)) return t.skip('Requires .NET Framework compiler');
@@ -968,6 +970,10 @@ test('new and resumed Windows consoles receive the chosen private home and argum
     using System.IO;
     class ConsoleProbe {
       static void Main(string[] args) {
+        if (args.Length == 1 && args[0] == "--version") {
+          Console.WriteLine("codex-cli " + File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "version.txt")));
+          return;
+        }
         if (args.Length == 1 && args[0] == "--reuse-window") {
           File.WriteAllLines(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ide-result"),
             new[] { Environment.GetEnvironmentVariable("CODEX_HOME"), args[0] });
@@ -990,7 +996,29 @@ test('new and resumed Windows consoles receive the chosen private home and argum
   const store = new Store(':memory:');
   t.after(() => store.db.close());
   const manager = new Manager(store, root, { chooseDirectory: async () => root });
-  manager.clients.cli = { supported: true, detected: true, bin };
+  const standalone = path.join(root, 'Programs', 'OpenAI', 'Codex', 'bin');
+  const portable = path.join(root, 'portable');
+  const npmPrefix = path.join(root, 'npm');
+  const npmScope = path.join(npmPrefix, 'node_modules', '@openai');
+  const npmPackage = path.join(npmScope, 'codex-win32-' + process.arch);
+  const triple = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
+  const npmBin = path.join(npmPackage, 'vendor', triple, 'bin');
+  const install = async (directory, version) => {
+    await mkdir(directory, { recursive: true });
+    await copyFile(bin, path.join(directory, 'codex.exe'));
+    await writeFile(path.join(directory, 'version.txt'), version);
+  };
+  await install(standalone, '0.172.0');
+  await install(portable, '0.99.0');
+  manager.detectCli = () => detectCli({ localAppData: root, appData: root, searchPath: portable });
+  manager.clients.cli = await manager.detectCli();
+  assert.equal(manager.clients.cli.version, '0.172.0');
+  await install(npmBin, '0.177.3');
+  await writeFile(path.join(npmPackage, 'package.json'), '{}');
+  const npmEntry = path.join(npmScope, 'codex', 'bin');
+  await mkdir(npmEntry, { recursive: true });
+  await writeFile(path.join(npmEntry, 'codex.js'), '');
+  await writeFile(path.join(standalone, 'version.txt'), '0.177.3-rc.10');
   const oldProfile = store.add(profile);
   const chosen = store.add(profile);
   store.select(chosen);
@@ -1003,6 +1031,8 @@ test('new and resumed Windows consoles receive the chosen private home and argum
       workspaceRouting: { chatgptAccountId: 'team' } }) });
   };
   await manager.run('open', { key: 'cli' });
+  assert.equal(manager.clients.cli.version, '0.177.3');
+  assert.equal(manager.bin, path.join(npmBin, 'codex.exe'));
   const result = path.join(root, 'console-result');
   let output;
   for (let i = 0; i < 100 && !output; i++) {
@@ -1036,14 +1066,16 @@ test('new and resumed Windows consoles receive the chosen private home and argum
   ]);
   assert.ok(output?.trim().endsWith('resume ' + session));
 
+  await writeFile(path.join(portable, 'version.txt'), '0.180.0');
   const previousHome = process.env.CODEX_HOME;
   process.env.CODEX_HOME = path.join(root, 'standard-home');
   try {
     assert.equal(await manager.run('openLocalHistory'), true);
+    assert.equal(manager.clients.cli.version, '0.180.0');
     output = null;
     for (let i = 0; i < 100 && !output; i++) {
       await delay(50);
-      output = await readFile(path.join(root, 'history-result'), 'utf8').catch(() => null);
+      output = await readFile(path.join(portable, 'history-result'), 'utf8').catch(() => null);
     }
     assert.deepEqual(output?.trim().split(/\r?\n/), [
       path.join(root, 'standard-home'),
